@@ -1,0 +1,68 @@
+"""端到端编排（T-10）：把 管理面/切片/端端/端云/降本 串成一次 step 决策。
+
+决策循环（请求入口设备 = 当次协调者，无持久 master、无 gossip）：
+    1. 本机 Wilson 下界达标 且 难度低 → local（本机）
+    2. 否则 群内有达标设备 → offload（能力粗筛+Wilson精判+排序，走降本三档交接）
+    3. 都没有 → 端云层：置信度 < θ(slice,K) → cloud；否则本机兜底
+fan-out 共识（ABC）由调用方按需触发；本编排只做单步决策。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import List, Protocol
+
+from .device_router import pick_device
+from .handoff import plan_handoff
+from .plane.management import DeviceInfo
+
+
+class _Slicer(Protocol):
+    def assign(self, text: str) -> int: ...
+
+
+class _Stats(Protocol):
+    def wilson_lb(self, device_id: str, slice_id: int) -> float: ...
+
+
+class _CloudGate(Protocol):
+    def decide(self, confidence: float, slice_id: int, k: int) -> str: ...
+
+
+@dataclass
+class RoutingDecision:
+    action: str       # local / offload / cloud
+    target: str       # 本机设备名 / 目标设备名 / "cloud"
+    handoff: str      # cache / kv_transfer / text_recompute（offload 时有效）
+    slice_id: int
+
+
+class Router:
+    def __init__(self, slicer: _Slicer, stats: _Stats, cloud_gate: _CloudGate,
+                 bar: float = 0.5, difficulty_threshold: float = 0.5):
+        self._slicer = slicer
+        self._stats = stats
+        self._cloud_gate = cloud_gate
+        self._bar = bar
+        self._diff_th = difficulty_threshold
+
+    def route_step(self, need: List[float], self_device: DeviceInfo, context: str,
+                   candidates: List[DeviceInfo], confidence: float,
+                   difficulty: float) -> RoutingDecision:
+        slice_id = self._slicer.assign(context)
+
+        # 1. 本机：Wilson 达标 且 难度低 → local
+        if self._stats.wilson_lb(self_device.device_id, slice_id) >= self._bar \
+                and difficulty < self._diff_th:
+            return RoutingDecision("local", self_device.device_id, "cache", slice_id)
+
+        # 2. 端端卸载：群内有达标设备
+        best = pick_device(need, candidates, self._stats.wilson_lb, slice_id, self._bar)
+        if best:
+            dst = next(d for d in candidates if d.device_id == best)
+            plan = plan_handoff(self_device.model_family, dst.model_family)
+            return RoutingDecision("offload", best, plan.mode, slice_id)
+
+        # 3. 端云：置信度 < θ(slice,K) → cloud；否则本机兜底
+        if self._cloud_gate.decide(confidence, slice_id, len(candidates)) == "cloud":
+            return RoutingDecision("cloud", "cloud", "text_recompute", slice_id)
+        return RoutingDecision("local", self_device.device_id, "cache", slice_id)
