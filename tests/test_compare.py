@@ -3,7 +3,7 @@ from src.compare import build_scorecard, gap_to_oracle, mcnemar_significant
 
 
 def test_gap_to_oracle():
-    assert gap_to_oracle(0.7, 0.9) == 0.2
+    assert abs(gap_to_oracle(0.7, 0.9) - 0.2) < 1e-9
 
 
 def test_mcnemar_significant_when_new_wins_more():
