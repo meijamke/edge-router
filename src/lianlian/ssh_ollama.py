@@ -1,0 +1,60 @@
+"""真机数据面（T-11）：SSH + curl 直连各 mac 的 ollama（127.0.0.1:11435）。
+
+注意：
+    - 模型是 thinking 型（qwen3.6），num_predict 小时只剩 thinking、content 为空；联调用 128。
+    - ollama 不暴露 token 级 logprobs，置信度用「答案非空」作粗糙代理（待真 logprobs 替换）。
+    - 设备凭据在 `nodes.json`（不入库，见 .gitignore），本文件不硬编码密码。
+"""
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Tuple
+
+import paramiko
+
+MODEL = "qwen3.6:35b-a3b-q4_K_M"
+
+
+def _load_nodes():
+    p = Path(__file__).parent / "nodes.json"
+    if not p.exists():
+        raise RuntimeError("缺少 nodes.json（设备凭据，不入库）。格式: {\"name\": [ip, user, pwd], ...}")
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+NODES = _load_nodes()
+
+
+def send_timed(device_id: str, prompt: str, num_predict: int = 128) -> Tuple[str, float]:
+    """SSH 到 device，curl 本机 11435 生成，返回 (answer, 耗时秒)。"""
+    ip, user, pwd = NODES[device_id]
+    body = json.dumps({
+        "model": MODEL,
+        "messages": [{"role": "user", "content": prompt}],
+        "stream": False,
+        "keep_alive": "30m",
+        "options": {"num_predict": num_predict},
+    })
+    cmd = "curl -s --max-time 300 http://127.0.0.1:11435/api/chat -d '%s'" % body
+
+    c = paramiko.SSHClient()
+    c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    c.connect(ip, username=user, password=pwd, timeout=15, look_for_keys=False, allow_agent=False)
+    t0 = time.time()
+    _, o, _ = c.exec_command(cmd, timeout=320)
+    out = o.read().decode("utf-8", "replace")
+    dt = time.time() - t0
+    c.close()
+
+    try:
+        answer = json.loads(out).get("message", {}).get("content", "")
+    except Exception:
+        answer = ""
+    return answer, dt
+
+
+def confidence_proxy(answer: str) -> float:
+    """置信度代理：非空答案=1.0，空=0.0（ollama 无 logprobs）。"""
+    return 1.0 if answer.strip() else 0.0
