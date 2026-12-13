@@ -1,0 +1,15 @@
+{
+  "ticket": "T-11 三台联调",
+  "date": "2026-12-13",
+  "device_ratio": {"jiuwen": 0.333, "synco": 0.333, "cloud": 0.333},
+  "wall_s": 9.0,
+  "rows": [
+    ["summarize", "jiuwen", 1.9],
+    ["translate", "jiuwen", 1.9],
+    ["code", "synco", 2.0],
+    ["reason", "synco", 2.0],
+    ["math", "cloud", 0.0],
+    ["essay", "cloud", 0.0]
+  ],
+  "note": "6 条合成查询的 smoke 联调（2 local + 2 offload + 2 cloud），证明路由决策+SSH数据面端到端跑通。cloud 无真实调用(seconds=0)。正确率三KPI未测(需真值评测)。"
+}
