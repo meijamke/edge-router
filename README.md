@@ -41,4 +41,4 @@ python -m src.demo         # 端到端合成 demo
 ## 状态
 
 - ✅ 14/19 张工单完成，免训练路由全链可跑、可测、可演示。
-- ⛔ 5 张 blocked（需真机/真数据）：T-11 3 台联调、T-12 hidden-state 验证、T-13 K-aware 标定、T-14 域漂移、T-15 同家族 KV 兼容性。
+- ⛔ 5 张 blocked（需真机/真数据）：T-11 双机联调、T-12 hidden-state 验证、T-13 K-aware 标定、T-14 域漂移、T-15 同家族 KV 兼容性。
