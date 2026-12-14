@@ -54,6 +54,16 @@ def find_port(device_id: str) -> int:
     return int(port)
 
 
+def _find_port_or_warm(device_id: str) -> int:
+    """find_port；失败则 warm 重新加载模型再试一次（端口随 keep_alive 卸载而消失）。"""
+    try:
+        return find_port(device_id)
+    except RuntimeError:
+        from .ssh_ollama import warm
+        warm(device_id)
+        return find_port(device_id)
+
+
 def send_logprobs(device_id: str, prompt: str, n_probs: int = 2,
                   num_predict: int = 32) -> Tuple[str, List[dict], float]:
     """直连 llama.cpp /completion，返回 (content, completion_probabilities, 耗时秒)。"""
@@ -87,8 +97,9 @@ def send_chat_logprobs(device_id: str, prompt: str, n_probs: int = 2,
 
     logprobs 在 choices[0].logprobs.content（每 token {logprob, top_logprobs}），
     结构与 /completion 的 completion_probabilities 一致，可直接喂 extract_pairs。
+    端口消失（模型 keep_alive 卸载）→ warm 重试一次。
     """
-    port = find_port(device_id)
+    port = _find_port_or_warm(device_id)
     ip, user, pwd = NODES[device_id]
     body = json.dumps({
         "model": MODEL,

@@ -12,9 +12,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.lianlian.llama_cpp import extract_pairs, send_chat_logprobs
 from src.lianlian.ssh_ollama import warm
+from src.eval.harness import calibrate_threshold
 
 CANONICAL = r"D:\dsh_space\LLMRouterBench\results\canonical_questions.json"
-PER_DATASET = 20   # 每个数据集均匀取 N 题，跨数据集采样
+DATASETS = ["arcc"]   # 先跑 arcc(150 题) 一份标定；端口脆弱，分批跑
 
 
 def margin_mean(pairs):
@@ -34,15 +35,14 @@ def extract_letter(content: str):
 
 def main():
     all_qs = json.loads(open(CANONICAL, encoding="utf-8").read())
-    from collections import defaultdict, OrderedDict
+    from collections import defaultdict
     by_ds = defaultdict(list)
     for q in all_qs:
         by_ds[q["dataset_id"]].append(q)
-    # 均匀采样，保持数据集顺序
     qs = []
-    for ds in by_ds:
-        qs.extend(by_ds[ds][:PER_DATASET])
-    print(f"采样 {len(qs)} 题，覆盖数据集: {[(ds, len(by_ds[ds])) for ds in by_ds]}")
+    for ds in DATASETS:
+        qs.extend(by_ds[ds])
+    print(f"采样 {len(qs)} 题，数据集: {[(ds, len(by_ds[ds])) for ds in DATASETS]}")
 
     rows = []
     warm("jiuwen")   # 先加载模型（keep_alive=30m），否则 ollama 内部 llama.cpp 端口会消失
@@ -65,14 +65,17 @@ def main():
         acc = (sum(r["correct"] for r in kept) + len(esc)) / n
         print(f"  θ={theta}: 本端{len(kept)} 上云{len(esc)} cost={len(esc)/n:.2f} accuracy={acc:.3f}")
 
-    # 按数据集看 margin 分布（域漂移）
+    # 按数据集看 margin 分布 + 标定每切片最优 θ
     from collections import defaultdict
     by_ds = defaultdict(list)
     for r in rows:
-        by_ds[r["ds"]].append(r["margin"])
-    print("\n各数据集 margin 均值:")
-    for ds, ms in sorted(by_ds.items()):
-        print(f"  {ds}: n={len(ms)} mean_margin={sum(ms)/len(ms):.3f}")
+        by_ds[r["ds"]].append(r)
+    print("\n各数据集 margin 均值 + 标定 θ:")
+    for ds, rs in sorted(by_ds.items()):
+        mean_m = sum(r["margin"] for r in rs) / len(rs)
+        theta, _ = calibrate_threshold([(r["margin"], r["correct"]) for r in rs], cost_weight=0.3)
+        acc = sum(r["correct"] for r in rs) / len(rs)
+        print(f"  {ds}: n={len(rs)} mean_margin={mean_m:.3f} baseline_acc={acc:.3f} 标定θ={theta}")
 
 
 if __name__ == "__main__":
