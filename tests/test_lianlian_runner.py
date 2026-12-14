@@ -59,3 +59,16 @@ def test_run_lianlian_cloud_no_call():
 
     rows = run_lianlian(r, self_d, [], steps, send)
     assert rows[0].node == "cloud" and calls == []
+
+
+def test_run_lianlian_empty_answer_warns_not_crash():
+    # 空答案路径：应告警但不崩（回归：此前漏 import sys 会 NameError），仍记录 seconds
+    r = _router({"jiuwen": 0.9})
+    self_d = DeviceInfo("jiuwen", "jiuwen", [7] * 8, "qwen")
+    steps = [("planner", 1, "x", [3] * 8, 0.9, 0.2)]
+
+    def send(dev, prompt):
+        return "", 1.0
+
+    rows = run_lianlian(r, self_d, [], steps, send)
+    assert rows[0].node == "jiuwen" and abs(rows[0].seconds - 1.0) < 1e-9

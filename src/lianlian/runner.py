@@ -5,6 +5,7 @@ cloud 目标不调用真机（占位 seconds=0），其余真实。置信度/难
 """
 from __future__ import annotations
 
+import sys
 from typing import Callable, List, Tuple
 
 from ..bench_loader import DeviceLogRow
