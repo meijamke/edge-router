@@ -32,11 +32,18 @@ def test_aggregate_empty():
     assert r == {"accuracy": 0.0, "device_ratio": {}, "avg_seconds": 0.0}
 
 
-def test_calibrate_threshold_picks_higher_theta_when_margin_is_weak_signal():
-    # 所有题都 high margin 但一半错（过自信）：最优应倾向高 θ（多上云换准确率）
+def test_calibrate_threshold_escalates_more_when_cheap():
+    # 过自信：题都 high margin 但一半错，margin 信号弱；上云便宜时应倾向高 θ（多上云换准确率）
     rows = [(0.85, True), (0.88, False), (0.90, True), (0.92, False)]
-    theta, score = calibrate_threshold(rows, cost_weight=0.5)
-    assert theta >= 0.85   # 高 θ 才能把「答错的高 margin」甩给上云
+    theta, score = calibrate_threshold(rows, cost_weight=0.2)
+    assert theta >= 0.9
+
+
+def test_calibrate_threshold_cheap_escalation_prefers_accuracy():
+    rows = [(0.85, True), (0.88, False), (0.90, True), (0.92, False)]
+    # 上云极便宜 → 全上云（θ 最高 0.95）拿到 accuracy=1.0
+    theta, score = calibrate_threshold(rows, cost_weight=0.0)
+    assert theta == 0.95 and abs(score - 1.0) < 1e-9
 
 
 def test_calibrate_threshold_empty():
