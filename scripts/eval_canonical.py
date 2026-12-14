@@ -24,8 +24,12 @@ def margin_mean(pairs):
 
 
 def extract_letter(content: str):
+    """抽答案字母：先严格 "Answer: X"，回退到最后一个独立 A-D（MC 题常见书写方式）。"""
     m = re.findall(r"Answer:\s*([A-D])", content, flags=re.IGNORECASE)
-    return m[-1].upper() if m else None
+    if m:
+        return m[-1].upper()
+    m2 = re.findall(r"\b([A-D])\b", content)
+    return m2[-1].upper() if m2 else None
 
 
 def main():
