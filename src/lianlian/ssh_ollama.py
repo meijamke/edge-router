@@ -30,8 +30,12 @@ def _load_nodes():
 NODES = _load_nodes()
 
 
-def send_timed(device_id: str, prompt: str, num_predict: int = 128) -> Tuple[str, float]:
-    """SSH 到 device，curl 本机 11435 生成，返回 (answer, 耗时秒)。空答案 = 生成失败。"""
+def send_timed(device_id: str, prompt: str, num_predict: int = 2048) -> Tuple[str, float]:
+    """SSH 到 device，curl 本机 11435 生成，返回 (answer, 耗时秒)。空答案 = 生成失败。
+
+    num_predict 默认 2048：qwen3.6 是 thinking 模型，太小会把 token 全耗在思考、content 为空
+    （实测 512 仍空、2048 才出 content 且 done_reason=stop）。
+    """
     ip, user, pwd = NODES[device_id]
     body = json.dumps({
         "model": MODEL,

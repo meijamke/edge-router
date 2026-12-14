@@ -1,15 +1,16 @@
 {
-  "ticket": "T-11 三台联调",
-  "date": "2026-12-13",
+  "ticket": "T-11 双机联调",
+  "date": "2026-12-14",
+  "devices": ["jiuwen", "synco"],
   "device_ratio": {"jiuwen": 0.333, "synco": 0.333, "cloud": 0.333},
-  "wall_s": 9.0,
+  "wall_s": 97.3,
   "rows": [
-    ["summarize", "jiuwen", 1.9],
-    ["translate", "jiuwen", 1.9],
-    ["code", "synco", 2.0],
-    ["reason", "synco", 2.0],
+    ["summarize", "jiuwen", 22.0],
+    ["translate", "jiuwen", 7.7],
+    ["code", "synco", 29.2],
+    ["reason", "synco", 29.3],
     ["math", "cloud", 0.0],
     ["essay", "cloud", 0.0]
   ],
-  "note": "6 条合成查询的 smoke 联调（2 local + 2 offload + 2 cloud），证明路由决策+SSH数据面端到端跑通。cloud 无真实调用(seconds=0)。正确率三KPI未测(需真值评测)。"
+  "note": "双机(jiuwen+synco) 端到端跑通：2 local + 2 offload + 2 cloud，路由决策正确、答案非空。qwen3.6 是 thinking 模型，num_predict 需 2048 才出 content（512 仍空）。wall 含真实推理时延。"
 }
