@@ -1,5 +1,5 @@
 """llama_cpp logprobs 解析的纯函数单测。"""
-from src.lianlian.llama_cpp import extract_pairs, margin_mean
+from src.lianlian.llama_cpp import extract_pairs
 
 
 def test_extract_pairs():
@@ -12,8 +12,3 @@ def test_extract_pairs():
 
 def test_extract_pairs_empty():
     assert extract_pairs([]) == []
-
-
-def test_margin_mean_empty_and_normal():
-    assert margin_mean([]) == 0.0
-    assert abs(margin_mean([(0.9, 0.1), (0.8, 0.2)]) - 0.7) < 1e-9

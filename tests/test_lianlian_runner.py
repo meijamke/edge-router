@@ -61,8 +61,8 @@ def test_run_lianlian_cloud_no_call():
     assert rows[0].node == "cloud" and calls == []
 
 
-def test_run_lianlian_empty_answer_warns_not_crash():
-    # 空答案路径：应告警但不崩（回归：此前漏 import sys 会 NameError），仍记录 seconds
+def test_run_lianlian_empty_answer_records_seconds():
+    # 空答案路径：send_fn 返回空答案，run_lianlian 仍记 seconds、不崩（回归：此前漏 import sys 会 NameError）
     r = _router({"jiuwen": 0.9})
     self_d = DeviceInfo("jiuwen", "jiuwen", [7] * 8, "qwen")
     steps = [("planner", 1, "x", [3] * 8, 0.9, 0.2)]

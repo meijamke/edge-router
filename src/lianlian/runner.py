@@ -5,7 +5,6 @@ cloud 目标不调用真机（占位 seconds=0），其余真实。置信度/难
 """
 from __future__ import annotations
 
-import sys
 from typing import Callable, List, Tuple
 
 from ..bench_loader import DeviceLogRow
@@ -26,9 +25,6 @@ def run_lianlian(router: Router, self_device: DeviceInfo, candidates: List[Devic
         if node == "cloud":
             rows.append(DeviceLogRow(role, turn, node, 0.0))
         else:
-            answer, seconds = send_fn(node, prompt)
-            if not answer.strip():
-                # 生成失败/空答案：告警，避免静默记成一次有效时延
-                print(f"[!] {role}/{turn} 空答案 (node={node})，疑似生成失败", file=sys.stderr)
+            _, seconds = send_fn(node, prompt)   # 空答案告警由 send_fn（ssh_ollama）负责，避免重复
             rows.append(DeviceLogRow(role, turn, node, seconds))
     return rows
