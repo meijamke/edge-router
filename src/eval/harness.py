@@ -49,3 +49,29 @@ def aggregate(decisions: List[Tuple[str, bool, float]]) -> Dict:
     avg_seconds = sum(real) / len(real) if real else 0.0
 
     return {"accuracy": acc, "device_ratio": ratio, "avg_seconds": avg_seconds}
+
+
+def calibrate_threshold(margin_correct: List[Tuple[float, bool]], cost_weight: float = 1.0) -> Tuple[float, float]:
+    """扫 θ 选一个切片的最优上云阈值（T-13 c 标定）。
+
+    rows = [(margin, correct)]；对每个候选 θ：margin<θ 上云（视为对、计成本）。
+    目标 = 准确率 − cost_weight×上云率，返回 (best_theta, best_score)。
+    对每个切片独立跑一遍，即为 base(slice)。
+    """
+    from bisect import bisect_left
+
+    thetas = [0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95]
+    n = len(margin_correct)
+    if n == 0:
+        return 0.5, 0.0
+
+    margins = sorted(m for m, _ in margin_correct)
+    best_theta, best_score = 0.5, -1.0
+    for theta in thetas:
+        esc = bisect_left(margins, theta)           # margin < θ → 上云
+        acc_local = sum(c for m, c in margin_correct if m >= theta)
+        acc = (acc_local + esc) / n                 # 上云视为对
+        score = acc - cost_weight * (esc / n)
+        if score > best_score:
+            best_theta, best_score = theta, score
+    return best_theta, best_score

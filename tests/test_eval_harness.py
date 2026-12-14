@@ -1,7 +1,7 @@
-"""eval harness 判分/聚合的单测。"""
+"""eval harness 判分/聚合/阈值标定的单测。"""
 import pytest
 
-from src.eval.harness import aggregate, judge
+from src.eval.harness import aggregate, calibrate_threshold, judge
 
 
 def test_judge_exact_and_lenient():
@@ -30,3 +30,15 @@ def test_aggregate():
 def test_aggregate_empty():
     r = aggregate([])
     assert r == {"accuracy": 0.0, "device_ratio": {}, "avg_seconds": 0.0}
+
+
+def test_calibrate_threshold_picks_higher_theta_when_margin_is_weak_signal():
+    # 所有题都 high margin 但一半错（过自信）：最优应倾向高 θ（多上云换准确率）
+    rows = [(0.85, True), (0.88, False), (0.90, True), (0.92, False)]
+    theta, score = calibrate_threshold(rows, cost_weight=0.5)
+    assert theta >= 0.85   # 高 θ 才能把「答错的高 margin」甩给上云
+
+
+def test_calibrate_threshold_empty():
+    theta, score = calibrate_threshold([], cost_weight=1.0)
+    assert theta == 0.5 and score == 0.0
