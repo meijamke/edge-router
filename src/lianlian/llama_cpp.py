@@ -15,7 +15,7 @@ from typing import List, Tuple
 
 import paramiko
 
-from .ssh_ollama import NODES
+from .ssh_ollama import MODEL, NODES
 
 Pair = Tuple[float, float]   # (top1_prob, top2_prob)
 
@@ -79,3 +79,42 @@ def send_logprobs(device_id: str, prompt: str, n_probs: int = 2,
     if not isinstance(data, dict) or "error" in data:
         return "", [], dt
     return data.get("content", ""), data.get("completion_probabilities", []), dt
+
+
+def send_chat_logprobs(device_id: str, prompt: str, n_probs: int = 2,
+                       max_tokens: int = 512) -> Tuple[str, List[dict], float]:
+    """/v1/chat/completions + logprobs：一次调用同时拿规范 chat 答案 + logprobs。
+
+    logprobs 在 choices[0].logprobs.content（每 token {logprob, top_logprobs}），
+    结构与 /completion 的 completion_probabilities 一致，可直接喂 extract_pairs。
+    """
+    port = find_port(device_id)
+    ip, user, pwd = NODES[device_id]
+    body = json.dumps({
+        "model": MODEL,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": max_tokens,
+        "logprobs": True,
+        "top_logprobs": n_probs,
+        "stream": False,
+    })
+    b64 = base64.b64encode(body.encode("utf-8")).decode("ascii")
+    cmd = "echo '%s' | base64 -d | curl -s --max-time 300 http://127.0.0.1:%d/v1/chat/completions -d @-" % (b64, port)
+
+    c = paramiko.SSHClient()
+    c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    c.connect(ip, username=user, password=pwd, timeout=15, look_for_keys=False, allow_agent=False)
+    t0 = time.time()
+    _, o, _ = c.exec_command(cmd, timeout=320)
+    out = o.read().decode("utf-8", "replace")
+    dt = time.time() - t0
+    c.close()
+
+    try:
+        data = json.loads(out)
+        ch = data["choices"][0]
+        content = ch["message"]["content"]
+        probs = ch.get("logprobs", {}).get("content", [])
+        return content, probs, dt
+    except Exception:
+        return "", [], dt

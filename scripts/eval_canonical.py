@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from src.lianlian.llama_cpp import extract_pairs, send_logprobs
+from src.lianlian.llama_cpp import extract_pairs, send_chat_logprobs
 from src.lianlian.ssh_ollama import warm
 
 CANONICAL = r"D:\dsh_space\LLMRouterBench\results\canonical_questions.json"
@@ -43,7 +43,7 @@ def main():
     rows = []
     warm("jiuwen")   # 先加载模型（keep_alive=30m），否则 ollama 内部 llama.cpp 端口会消失
     for q in qs:
-        content, probs, _ = send_logprobs("jiuwen", q["prompt"], n_probs=2, num_predict=512)
+        content, probs, _ = send_chat_logprobs("jiuwen", q["prompt"], n_probs=2, max_tokens=512)
         letter = extract_letter(content)
         correct = (letter == q["ground_truth"]) if letter else False
         rows.append({"ds": q["dataset_id"], "gt": q["ground_truth"], "ans": letter,
