@@ -67,6 +67,14 @@ def send_timed(device_id: str, prompt: str, num_predict: int = 2048) -> Tuple[st
     return answer, dt
 
 
+def warm(device_id: str) -> None:
+    """keep_alive=30m 加载模型，重启 ollama 内部 llama.cpp（供 llama_cpp.send_logprobs 用）。
+
+    直接走 send_timed 触发一次加载；num_predict 小无所谓（thinking 模型 content 空也代表已加载）。
+    """
+    send_timed(device_id, "Reply OK", num_predict=8)
+
+
 def confidence_proxy(answer: str) -> float:
     """置信度代理：非空答案=1.0，空=0.0（ollama 无 logprobs）。"""
     return 1.0 if answer.strip() else 0.0

@@ -72,5 +72,10 @@ def send_logprobs(device_id: str, prompt: str, n_probs: int = 2,
     dt = time.time() - t0
     c.close()
 
-    data = json.loads(out)
+    try:
+        data = json.loads(out)
+    except Exception:
+        return "", [], dt          # 空/非法响应（超时或服务瞬断）→ 返回空，不崩
+    if not isinstance(data, dict) or "error" in data:
+        return "", [], dt
     return data.get("content", ""), data.get("completion_probabilities", []), dt

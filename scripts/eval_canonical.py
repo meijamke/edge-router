@@ -11,9 +11,10 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.lianlian.llama_cpp import extract_pairs, send_logprobs
+from src.lianlian.ssh_ollama import warm
 
 CANONICAL = r"D:\dsh_space\LLMRouterBench\results\canonical_questions.json"
-N = 30   # 先跑前 30 题验证；全量改成 None
+PER_DATASET = 20   # 每个数据集均匀取 N 题，跨数据集采样
 
 
 def margin_mean(pairs):
@@ -28,11 +29,19 @@ def extract_letter(content: str):
 
 
 def main():
-    qs = json.loads(open(CANONICAL, encoding="utf-8").read())
-    if N:
-        qs = qs[:N]
+    all_qs = json.loads(open(CANONICAL, encoding="utf-8").read())
+    from collections import defaultdict, OrderedDict
+    by_ds = defaultdict(list)
+    for q in all_qs:
+        by_ds[q["dataset_id"]].append(q)
+    # 均匀采样，保持数据集顺序
+    qs = []
+    for ds in by_ds:
+        qs.extend(by_ds[ds][:PER_DATASET])
+    print(f"采样 {len(qs)} 题，覆盖数据集: {[(ds, len(by_ds[ds])) for ds in by_ds]}")
 
     rows = []
+    warm("jiuwen")   # 先加载模型（keep_alive=30m），否则 ollama 内部 llama.cpp 端口会消失
     for q in qs:
         content, probs, _ = send_logprobs("jiuwen", q["prompt"], n_probs=2, num_predict=512)
         letter = extract_letter(content)
