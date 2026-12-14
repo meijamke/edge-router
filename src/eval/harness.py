@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Tuple
 
@@ -17,12 +18,19 @@ class Question:
 
 
 def judge(answer: str, ground_truth: str, mode: str = "lenient") -> bool:
-    """判分：exact=归一化全等；lenient=ground_truth 含于 answer（小写子串）。"""
+    """判分：exact=归一化全等；lenient=ground_truth 含于 answer（小写子串）。
+
+    真值缺失（gt 空）返回 False，避免脏真值把 KPI 静默判成全对；非法 mode 抛错。
+    """
     a = answer.strip().lower()
     g = ground_truth.strip().lower()
+    if not g:
+        return False
     if mode == "exact":
         return a == g
-    return g in a  # 宽松：gt 出现在 answer 即算对
+    if mode == "lenient":
+        return g in a
+    raise ValueError(f"未知判分模式: {mode}")
 
 
 def aggregate(decisions: List[Tuple[str, bool, float]]) -> Dict:
@@ -34,7 +42,6 @@ def aggregate(decisions: List[Tuple[str, bool, float]]) -> Dict:
 
     acc = sum(1 for _, c, _ in decisions if c) / n
 
-    from collections import Counter
     nodes = Counter(node for node, _, _ in decisions)
     ratio = {k: v / n for k, v in nodes.items()}
 

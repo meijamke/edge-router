@@ -2,12 +2,15 @@
 
 注意：
     - 模型是 thinking 型（qwen3.6），num_predict 小时只剩 thinking、content 为空；联调用 128。
-    - ollama 不暴露 token 级 logprobs，置信度用「答案非空」作粗糙代理（待真 logprobs 替换）。
+    - ollama 不暴露 token 级 logprobs，置信度用「答案非空」作代理（真 logprobs 见 llama_cpp.py）。
     - 设备凭据在 `nodes.json`（不入库，见 .gitignore），本文件不硬编码密码。
+    - 防 shell 注入：payload 走 base64 编码后 `base64 -d` 喂给 curl，绝不把 prompt 拼进 shell 引号串。
 """
 from __future__ import annotations
 
+import base64
 import json
+import sys
 import time
 from pathlib import Path
 from typing import Tuple
@@ -28,7 +31,7 @@ NODES = _load_nodes()
 
 
 def send_timed(device_id: str, prompt: str, num_predict: int = 128) -> Tuple[str, float]:
-    """SSH 到 device，curl 本机 11435 生成，返回 (answer, 耗时秒)。"""
+    """SSH 到 device，curl 本机 11435 生成，返回 (answer, 耗时秒)。空答案 = 生成失败。"""
     ip, user, pwd = NODES[device_id]
     body = json.dumps({
         "model": MODEL,
@@ -37,14 +40,17 @@ def send_timed(device_id: str, prompt: str, num_predict: int = 128) -> Tuple[str
         "keep_alive": "30m",
         "options": {"num_predict": num_predict},
     })
-    cmd = "curl -s --max-time 300 http://127.0.0.1:11435/api/chat -d '%s'" % body
+    # base64 编码后经管道解码喂给 curl：避免 prompt 里的单引号/;/$() 破坏 shell 或注入
+    b64 = base64.b64encode(body.encode("utf-8")).decode("ascii")
+    cmd = "echo '%s' | base64 -d | curl -s --max-time 300 http://127.0.0.1:11435/api/chat -d @-" % b64
 
     c = paramiko.SSHClient()
     c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     c.connect(ip, username=user, password=pwd, timeout=15, look_for_keys=False, allow_agent=False)
     t0 = time.time()
-    _, o, _ = c.exec_command(cmd, timeout=320)
+    _, o, e = c.exec_command(cmd, timeout=320)
     out = o.read().decode("utf-8", "replace")
+    err = e.read().decode("utf-8", "replace")
     dt = time.time() - t0
     c.close()
 
@@ -52,6 +58,8 @@ def send_timed(device_id: str, prompt: str, num_predict: int = 128) -> Tuple[str
         answer = json.loads(out).get("message", {}).get("content", "")
     except Exception:
         answer = ""
+    if not answer.strip():
+        print(f"[!] {device_id} 生成失败/空答案: {err.strip()[:200] or out.strip()[:200]}", file=sys.stderr)
     return answer, dt
 
 

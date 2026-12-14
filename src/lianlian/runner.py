@@ -26,5 +26,8 @@ def run_lianlian(router: Router, self_device: DeviceInfo, candidates: List[Devic
             rows.append(DeviceLogRow(role, turn, node, 0.0))
         else:
             answer, seconds = send_fn(node, prompt)
+            if not answer.strip():
+                # 生成失败/空答案：告警，避免静默记成一次有效时延
+                print(f"[!] {role}/{turn} 空答案 (node={node})，疑似生成失败", file=sys.stderr)
             rows.append(DeviceLogRow(role, turn, node, seconds))
     return rows

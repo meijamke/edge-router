@@ -1,4 +1,4 @@
-"""T-11 三台联调：真实 3 台 mac 跑 edge-router 端到端，产出 device_ratio + wall。
+"""T-11 双机联调：真实 2 台 mac（jiuwen/synco）跑 edge-router 端到端，产出 device_ratio + wall。
 
 用法（需 venv python 有 paramiko）：python scripts/lianlian.py
 """

@@ -1,10 +1,11 @@
-"""直连 llama.cpp /completion 拿 logprobs（调整 1A，为 T-14 置信度/域漂移铺路）。
+"""直连 llama.cpp /completion 拿 logprobs（调整 1A，T-14 基础设施，待真机接线）。
 
 已实测：ollama 内部的 llama.cpp 服务 `/completion` 带 `n_probs` 会返回
-`completion_probabilities`（每生成 token 的 top-k 概率）。本模块把该字段解析成
-置信度信号，替代 ssh_ollama.py 里「非空答案」的粗糙代理。
+`completion_probabilities`（每生成 token 的 top-k 概率）。本模块只做
+「llama.cpp 字段 → 每 token (top1, top2)」的解析；置信度聚合在真机接线时
+复用 src/signals.py 的 confidence_margin 按 token 平均，本模块不重复实现口径。
 
-纯函数（extract_pairs / margin_mean）可单测；send_logprobs 需真机。
+extract_pairs / margin_mean 是纯函数，可单测。
 """
 from __future__ import annotations
 
@@ -29,12 +30,3 @@ def margin_mean(pairs: List[Pair]) -> float:
     if not pairs:
         return 0.0
     return sum(p1 - p2 for p1, p2 in pairs) / len(pairs)
-
-
-def neg_entropy_mean(pairs: List[Pair]) -> float:
-    """跨 token 的平均 −H ≈ 平均 Σ p·log p（用 top1 近似）；越接近 0 越确定。"""
-    if not pairs:
-        return 0.0
-    import math
-    vals = [p1 * math.log(p1) if p1 > 0 else 0.0 for p1, _ in pairs]
-    return sum(vals) / len(vals)
