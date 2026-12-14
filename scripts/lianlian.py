@@ -29,10 +29,9 @@ class _Stats:
 
 def main():
     self_d = DeviceInfo("jiuwen", "jiuwen", [7] * 8, "qwen")
-    peers = [DeviceInfo("synco", "synco", [5] * 8, "qwen"),
-             DeviceInfo("admin", "admin", [3] * 8, "llama")]
+    peers = [DeviceInfo("synco", "synco", [5] * 8, "qwen")]   # 仅双机：admin 已规划不可用
     router = Router(TaskSlicer(n_clusters=8),
-                    _Stats({"jiuwen": 0.9, "synco": 0.7, "admin": 0.1}),
+                    _Stats({"jiuwen": 0.9, "synco": 0.7}),
                     CloudGate(c=0.1), bar=0.5, difficulty_threshold=0.5)
 
     steps = [
