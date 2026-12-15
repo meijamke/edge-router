@@ -18,19 +18,19 @@ from typing import List, Tuple
 
 import paramiko
 
-from .ssh_ollama import MODEL, NODES
+from .ssh_ollama import MODEL, NODES, warm
 
 Pair = Tuple[float, float]   # (top1_prob, top2_prob)
 
 
-def extract_pairs(completion_probabilities: List[dict]) -> List[Pair]:
+def extract_pairs(logprobs: List[dict]) -> List[Pair]:
     """从 logprobs 列表提取每 token 的 (top1, top2) 线性概率。
 
     llama.cpp 结构：每项 = {token, logprob, top_logprobs:[{token, logprob}, ...]}，
     值为**对数概率**；读 top_logprobs 前两个并 exp 回线性概率。
     """
     pairs: List[Pair] = []
-    for cp in completion_probabilities:
+    for cp in logprobs:
         tl = cp.get("top_logprobs", [])
         l1 = tl[0].get("logprob", None) if tl else None
         l2 = tl[1].get("logprob", None) if len(tl) > 1 else None
@@ -72,7 +72,6 @@ def _find_port_or_warm(device_id: str) -> int:
     try:
         return find_port(device_id)
     except RuntimeError:
-        from .ssh_ollama import warm
         warm(device_id)
         return find_port(device_id)
 
