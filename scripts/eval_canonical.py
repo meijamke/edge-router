@@ -2,7 +2,7 @@
 每题直连 llama.cpp 拿答案+logprobs，正则抽 "Answer: X" 判分，扫上云阈值 + 标定每切片 θ。
 
 用法：python scripts/eval_canonical.py [canonical_json] [device] [datasets_csv]
-  默认 canonical_json = D:\dsh_space\LLMRouterBench\results\canonical_questions.json
+  默认 canonical_json = D:/dsh_space/LLMRouterBench/results/canonical_questions.json
        device = jiuwen   datasets = arcc
 """
 import json
@@ -29,6 +29,12 @@ def extract_letter(content: str):
     return m2[-1].upper() if m2 else None
 
 
+def extract_number(content: str):
+    """抽最后一个数值（整数/小数），适配 gsm8k 数值题。返回字符串或 None。"""
+    nums = re.findall(r"-?\d+(?:\.\d+)?", content)
+    return nums[-1] if nums else None
+
+
 def main():
     canonical = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_CANONICAL
     device = sys.argv[2] if len(sys.argv) > 2 else "jiuwen"
@@ -45,9 +51,13 @@ def main():
     warm(device)   # 先加载模型（keep_alive=30m），否则 ollama 内部 llama.cpp 端口会消失
     for q in qs:
         content, probs, _ = send_chat_logprobs(device, q["prompt"], n_probs=2, max_tokens=512)
-        letter = extract_letter(content)
-        correct = (letter == q["ground_truth"]) if letter else False
-        rows.append({"ds": q["dataset_id"], "gt": q["ground_truth"], "ans": letter,
+        if q["dataset_id"] == "gsm8k":
+            ans = extract_number(content)               # 数值题
+            correct = (ans == q["ground_truth"].strip()) if ans else False
+        else:
+            ans = extract_letter(content)               # MC 题
+            correct = (ans == q["ground_truth"]) if ans else False
+        rows.append({"ds": q["dataset_id"], "gt": q["ground_truth"], "ans": ans,
                      "correct": correct, "margin": round(margin_mean(extract_pairs(probs)), 4)})
 
     n = len(rows)
