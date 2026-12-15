@@ -4,3 +4,6 @@ __pycache__/
 
 # 真机凭据（不入库）
 src/lianlian/nodes.json
+
+# 本地测试代码（测试要点落地，用户 12-15 定：不进 github 仓）
+tests_local/
