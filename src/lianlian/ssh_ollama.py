@@ -30,11 +30,12 @@ def _load_nodes():
 NODES = _load_nodes()
 
 
-def send_timed(device_id: str, prompt: str, num_predict: int = 2048) -> Tuple[str, float]:
+def send_timed(device_id: str, prompt: str, num_predict: int = 2048,
+               warn: bool = True) -> Tuple[str, float]:
     """SSH 到 device，curl 本机 11435 生成，返回 (answer, 耗时秒)。空答案 = 生成失败。
 
     num_predict 默认 2048：qwen3.6 是 thinking 模型，太小会把 token 全耗在思考、content 为空
-    （实测 512 仍空、2048 才出 content 且 done_reason=stop）。
+    （实测 512 仍空、2048 才出 content 且 done_reason=stop）。warn=False 抑制空答案告警（warm 用）。
     """
     ip, user, pwd = NODES[device_id]
     body = json.dumps({
@@ -62,17 +63,17 @@ def send_timed(device_id: str, prompt: str, num_predict: int = 2048) -> Tuple[st
         answer = json.loads(out).get("message", {}).get("content", "")
     except Exception:
         answer = ""
-    if not answer.strip():
+    if warn and not answer.strip():
         print(f"[!] {device_id} 生成失败/空答案: {err.strip()[:200] or out.strip()[:200]}", file=sys.stderr)
     return answer, dt
 
 
 def warm(device_id: str) -> None:
-    """keep_alive=30m 加载模型，重启 ollama 内部 llama.cpp（供 llama_cpp.send_logprobs 用）。
+    """keep_alive=30m 加载模型，重启 ollama 内部 llama.cpp（供 llama_cpp.send_chat_logprobs 用）。
 
-    直接走 send_timed 触发一次加载；num_predict 小无所谓（thinking 模型 content 空也代表已加载）。
+    走 send_timed 触发一次加载；num_predict 小、thinking 模型 content 空是预期，故关闭告警。
     """
-    send_timed(device_id, "Reply OK", num_predict=8)
+    send_timed(device_id, "Reply OK", num_predict=8, warn=False)
 
 
 def confidence_proxy(answer: str) -> float:

@@ -49,3 +49,10 @@ def test_calibrate_threshold_cheap_escalation_prefers_accuracy():
 def test_calibrate_threshold_empty():
     theta, score = calibrate_threshold([], cost_weight=1.0)
     assert theta == 0.5 and score == 0.0
+
+
+def test_calibrate_threshold_all_correct_keeps_lowest_theta():
+    # 全对且 margin 都高 → 无需上云，θ 取最低 0.6（cost 0 即最优）
+    rows = [(0.9, True), (0.95, True), (0.99, True)]
+    theta, score = calibrate_threshold(rows, cost_weight=1.0)
+    assert theta == 0.6 and abs(score - 1.0) < 1e-9

@@ -1,10 +1,11 @@
-"""真值评测 harness（调整 2）：判分 + 聚合，为 T-13 标定 / 评估铺路。
+"""真值评测 harness（调整 2）：判分 + 聚合 + 阈值标定，为 T-13 标定 / 评估铺路。
 
-判分与聚合是纯函数（可单测、复用 LLMRouterBench 的 exact/lenient 口径）；
-真正「读题→route_step→send」的编排由 scripts/eval.py 在真机到位后跑。
+判分/聚合/标定是纯函数（可单测、复用 LLMRouterBench 的 exact/lenient 口径）；
+真正「读题→route_step→send」的编排由 scripts/eval_canonical.py 在真机到位后跑。
 """
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import Counter
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Tuple
@@ -57,9 +58,10 @@ def calibrate_threshold(margin_correct: List[Tuple[float, bool]], cost_weight: f
     rows = [(margin, correct)]；对每个候选 θ：margin<θ 上云（视为对、计成本）。
     目标 = 准确率 − cost_weight×上云率，返回 (best_theta, best_score)。
     对每个切片独立跑一遍，即为 base(slice)。
-    """
-    from bisect import bisect_left
 
+    注意：这是**离线初值标定**，不是 cloud_gate 在线 ACI 的替代；单数据集实测的 θ
+    不能固化为全局常量（方案 §9 明确「无固定设备集标定」）。
+    """
     thetas = [0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95]
     n = len(margin_correct)
     if n == 0:
