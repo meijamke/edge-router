@@ -5,6 +5,9 @@
 """
 from __future__ import annotations
 
+import math
+import random
+import statistics
 from bisect import bisect_left
 from collections import Counter
 from dataclasses import dataclass
@@ -77,3 +80,31 @@ def calibrate_threshold(margin_correct: List[Tuple[float, bool]], cost_weight: f
         if score > best_score:
             best_theta, best_score = theta, score
     return best_theta, best_score
+
+
+def bootstrap_max(margins: List[float], k: int, n_boot: int = 1000, seed: int = 0) -> List[float]:
+    """单机 margin 自举出「K 台独立取 max」的 margin 分布（同源、不含设备异质）。
+
+    每次自举：从 margins 有放回抽 k 个、取 max，模拟「K 台同分布设备各自独立采样、取最高置信度」
+    的随机撑高效应（对应 cloud_gate 的 c·logK 修正）。固定 seed 保证可复现；空输入或 k≤1 返回 []。
+
+    注意：这是 A4b 落地载体给的**基线口径**（均值膨胀）；B1/B2 将改为「阈值作用分位点对齐 + 配对同源」。
+    """
+    if not margins or k <= 1:
+        return []
+    rng = random.Random(seed)
+    n = len(margins)
+    return [max(margins[rng.randrange(n)] for _ in range(k)) for _ in range(n_boot)]
+
+
+def estimate_c(margins_one: List[float], margins_k: List[float], k: int) -> float:
+    """K-aware 基线估 c：c = (mean(margins_k) − mean(margins_one)) / log(k)。
+
+    margins_one = K=1 单机 margin；margins_k = 「K 台取 max」的 margin（见 bootstrap_max）。
+    k≤1 或任一样本为空返回 0（K=1 时 c·logK 修正应为 0）。
+
+    基线用**均值差**量 c；B1 将改为分位点对齐、B2 改为配对同源，B3 把关后才会改 CloudGate 默认 c=0.1。
+    """
+    if k <= 1 or not margins_one or not margins_k:
+        return 0.0
+    return (statistics.fmean(margins_k) - statistics.fmean(margins_one)) / math.log(k)

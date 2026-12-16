@@ -2,7 +2,7 @@
 每题直连 llama.cpp 拿答案+logprobs，正则抽 "Answer: X" 判分，扫上云阈值 + 标定每切片 θ。
 
 用法：python scripts/eval_canonical.py [canonical_json] [device] [datasets_csv]
-  默认 canonical_json = D:\dsh_space\LLMRouterBench\results\canonical_questions.json
+  默认 canonical_json = <repo_root>/results/canonical_questions.json（相对仓库根，pathlib 解析）
        device = jiuwen   datasets = arcc
 """
 import json
@@ -10,6 +10,7 @@ import os
 import re
 import sys
 from collections import defaultdict
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -17,7 +18,8 @@ from src.eval.harness import calibrate_threshold
 from src.lianlian.llama_cpp import extract_pairs, margin_mean, send_chat_logprobs
 from src.lianlian.ssh_ollama import warm
 
-DEFAULT_CANONICAL = r"D:\dsh_space\LLMRouterBench\results\canonical_questions.json"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_CANONICAL = REPO_ROOT / "results" / "canonical_questions.json"
 
 
 def extract_letter(content: str):
