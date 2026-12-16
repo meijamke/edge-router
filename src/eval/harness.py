@@ -24,13 +24,15 @@ class Question:
 
 
 def normalize(text: str, answer_type: str) -> str:
-    """判分前统一归一化入口（A4a）：所有分支共用一套口径，不散落在单个数据集里。
+    """判分前统一归一化入口（A4a/A3）：所有分支共用一套口径，不散落在单个数据集里。
 
-    gt 与模型答案进入 judge / judge_numeric 之前都先经过本函数：
+    gt 与模型答案进入 judge / judge_numeric / judge_expression 之前都先经过本函数：
     - 一律 strip 前后空白（消除「gsm8k 有 strip、其它没有」这类分支差异）；
     - letter：转大写，大小写无关；
     - numeric：去货币符（$／￥）、千分位逗号、百分号与全部空白，统一数值字符串口径
       （百分号按 A1 口径作格式符剥离，不做 ÷100 换算；分数/科学计数法留待 judge_numeric 解析）；
+    - expression：LaTeX 表达式归一化字符串（去空白/尺寸/间距命令、\\frac→a/b、乘除记号→*/），
+      见 _normalize_expression；
     - 其它类型显式抛错（不静默落到错误口径）。
 
     新增数据集无需重复写归一逻辑，按题目的 answer_type 传入即可。
@@ -42,6 +44,8 @@ def normalize(text: str, answer_type: str) -> str:
         for ch in (",", "$", "￥", "%"):
             text = text.replace(ch, "")
         return "".join(text.split())
+    if answer_type == "expression":
+        return _normalize_expression(text)
     raise ValueError(f"未知 answer_type: {answer_type}")
 
 
@@ -53,6 +57,74 @@ _FULLWIDTH = str.maketrans({
     "：": ":", "＝": "=", "，": ",", "．": ".",
     "＄": "$", "／": "/", "＋": "+", "－": "-",
 })
+
+# ---- LaTeX 表达式归一化（A3 · expression 口径） --------------------------------
+
+# 分数 `\frac{a}{b}`（含 dfrac/tfrac/cfrac）→ `a/b`；分子/分母含运算符时才加括号，
+# 避免 `\frac{1}{2}` 归一成 `(1)/(2)` 与手写 `1/2` 不等价。
+_EXPR_FRAC = re.compile(r"\\(?:dfrac|tfrac|cfrac|frac)\{([^{}]*)\}\{([^{}]*)\}")
+_EXPR_SQRT = re.compile(r"\\sqrt(?:\[([^\]]*)\])?\{([^{}]*)\}")
+
+# 反斜杠 + 单个标点（间距命令）：`\,` `\!` `\;` `\:`，无语义，判分前删掉。
+_EXPR_PUNCT = re.compile(r"\\[,!;:]")
+
+# 反斜杠 + 字母命令。用 `\\[a-zA-Z]+` 一次匹配完整命令名，天然不会把 `\left` 误当成
+# `\leftarrow` 之类长命令的前缀；再按命令名查表决定删/替换/保留。
+_EXPR_CMD = re.compile(r"\\[a-zA-Z]+")
+
+# 尺寸/定界与间距命令：归一化时直接删除。
+_EXPR_DROP_CMDS = {
+    "\\left", "\\right", "\\middle", "\\mleft", "\\mright",
+    "\\big", "\\bigl", "\\bigr", "\\Big", "\\Bigl", "\\Bigr",
+    "\\bigg", "\\biggl", "\\biggr", "\\Bigg", "\\Biggl", "\\Biggr",
+    "\\quad", "\\qquad", "\\enspace", "\\enskip", "\\thinspace",
+    "\\medspace", "\\thickspace", "\\negthinspace", "\\negmedspace", "\\negthickspace",
+}
+
+# 乘除记号 → ASCII 运算符。
+_EXPR_OP_CMDS = {
+    "\\cdot": "*", "\\times": "*", "\\ast": "*", "\\star": "*",
+    "\\div": "/",
+}
+
+
+def _frac_repl(m: "re.Match") -> str:
+    num, den = m.group(1), m.group(2)
+
+    def wrap(s: str) -> str:
+        return f"({s})" if re.search(r"[+\-*/^=<>]", s) else s
+
+    return f"{wrap(num)}/{wrap(den)}"
+
+
+def _expr_cmd_repl(m: "re.Match") -> str:
+    name = m.group(0)
+    if name in _EXPR_DROP_CMDS:
+        return ""
+    return _EXPR_OP_CMDS.get(name, name)   # 未知命令原样保留（符号身份不变）
+
+
+def _normalize_expression(text: str) -> str:
+    """LaTeX 表达式归一化字符串（A3 的 expression 口径，非 CAS 符号等价）。
+
+    只做确定性的字符串规范化：全角→半角、去空白、去尺寸/间距命令、分数展开为 `a/b`、
+    `\\sqrt`→`sqrt`、乘除记号→`*/`。隐式乘法（`xy`）不展开成 `x*y`，等价性以归一化后
+    字符串相等为准；不能归一化的差异（如 `\\pi` 与 `pi`）仍按字符串不同判为不等。
+    """
+    t = text.translate(_FULLWIDTH)
+    t = _EXPR_FRAC.sub(_frac_repl, t)       # 分数先展开（带 {a}{b} 参数）
+    t = _EXPR_SQRT.sub(
+        lambda m: f"sqrt[{m.group(1)}]({m.group(2)})" if m.group(1) else f"sqrt({m.group(2)})",
+        t,
+    )
+    t = _EXPR_PUNCT.sub("", t)              # `\,` `\!` `\;` `\:` 删掉
+    # 命令在去空白**之前**处理：LaTeX 命令以非字母为界，去空白前 `\quad y` 能正确
+    # 识别出命令 `quad`，否则去空白后变成 `\quady` 会被当成一个未知长命令。
+    t = _EXPR_CMD.sub(_expr_cmd_repl, t)    # 尺寸/间距删掉，乘除→*/，其余命令保留
+    t = re.sub(r"\s+", "", t)               # LaTeX 空白无语义，最后统一去掉
+    t = t.replace("{}", "")
+    return t
+
 
 # 显式答案标记：`答案=` / `答案:` / `Answer:`（大小写无关）。这是模型自报「答案在这之后」
 # 的最强信号，优先级最高。
@@ -191,6 +263,20 @@ def _parse_number(text: str) -> Optional[float]:
     return value if math.isfinite(value) else None
 
 
+def _numeric_verdict(answer: str, ground_truth: str) -> Optional[bool]:
+    """数值等价判分的三态版本：True/False 为已判分结果，None 表示未判分（解析失败/真值缺失）。
+
+    judge_numeric 在此基础上把 None 收敛成 False（保持 A1 的 bool 契约），
+    judge_by_type 则保留 None 供上层显式计数「未判分」，不静默计入分母当错。
+    """
+    a = _parse_number(normalize(answer, "numeric"))
+    g = _parse_number(normalize(ground_truth, "numeric"))
+    if a is None or g is None:
+        return None
+    tolerance = max(1e-6, 1e-9 * abs(g))
+    return abs(a - g) <= tolerance
+
+
 def judge_numeric(answer: str, ground_truth: str) -> bool:
     """数值等价判分（A1）：数学题数值等价 ≠ 字符串相等，`18.0` 与 `18`、`1,200`、`$18` 判对。
 
@@ -199,15 +285,103 @@ def judge_numeric(answer: str, ground_truth: str) -> bool:
     - 绝对容差 1e-6 兜底日常量级（`18.0` vs `18`、`0.5` vs `0.4999999`）；
     - 相对项 1e-9×|b| 只对极大数放大容差（`1e12` 级别的舍入差不再误判）。
 
-    任一解析失败显式返回 False，交由上层计入「未判分」，不静默吞成「判错」；
+    任一解析失败显式返回 False（bool 契约）；三态「未判分」见 _numeric_verdict / judge_by_type。
     与字母判分 judge 走不同入口，互不影响。
     """
-    a = _parse_number(normalize(answer, "numeric"))
-    g = _parse_number(normalize(ground_truth, "numeric"))
-    if a is None or g is None:
+    return _numeric_verdict(answer, ground_truth) is True
+
+
+def judge_expression(answer: str, ground_truth: str) -> bool:
+    """LaTeX 表达式判分（A3）：归一化字符串比较（非数值等价、非 CAS 符号等价）。
+
+    answer 与 ground_truth 都经 normalize(expression) 归一后判字符串相等；
+    真值缺失（gt 空）返回 False，不静默判对。数值题应走 judge_numeric（`1/2` vs `0.5`
+    这类数值等价在 expression 口径下不等，归一化后仍是 `1/2` 与 `0.5` 两个不同字符串）。
+    """
+    a = normalize(answer, "expression")
+    g = normalize(ground_truth, "expression")
+    if not g:
         return False
-    tolerance = max(1e-6, 1e-9 * abs(g))
-    return abs(a - g) <= tolerance
+    return a == g
+
+
+def infer_answer_type(ground_truth: str, answer: Optional[str] = None) -> Optional[str]:
+    """从真值/答案推断判分类型（A3 的类型推断回退；显式 answer_type 优先）。
+
+    规则：数值优先（gt 可解析为有限 float → numeric）；含 LaTeX 命令/数学记号 → expression；
+    单字母 A-D → letter（MC 选择题）；数字与字母混排（隐式乘法如 `2x`）→ expression；
+    其余按字母/文本路径（lenient 子串）。真值缺失返回 None（未判分）。
+    """
+    gt = (ground_truth or "").strip()
+    if not gt:
+        return None
+    if _parse_number(normalize(gt, "numeric")) is not None:
+        return "numeric"
+    if re.search(r"\\|\^|_|\{|\}|[=<>]|[+\-*/]", gt):
+        return "expression"
+    if re.fullmatch(r"[A-Da-d]", gt):
+        return "letter"
+    if re.search(r"[0-9][A-Za-z]|[A-Za-z][0-9]", gt):
+        return "expression"
+    return "letter"
+
+
+def judge_by_type(answer: str, ground_truth: str, answer_type: Optional[str] = None) -> Optional[bool]:
+    """按题类型分派判分（A3）：numeric→数值等价，letter→字母 lenient，expression→归一化比较。
+
+    显式 answer_type 优先；缺省/空时用 infer_answer_type 从真值推断。返回 True/False 为已判分，
+    None 表示未判分（类型不明确 / 数值解析失败 / 真值缺失），由上层显式计数并打印，不静默当错。
+    不再按 dataset_id 猜判分方式。
+    """
+    atype = answer_type or infer_answer_type(ground_truth, answer)
+    if atype == "numeric":
+        return _numeric_verdict(answer, ground_truth)
+    if atype == "letter":
+        g = normalize(ground_truth, "letter")
+        if not g:
+            return None
+        return g in normalize(answer, "letter")
+    if atype == "expression":
+        g = normalize(ground_truth, "expression")
+        if not g:
+            return None
+        return normalize(answer, "expression") == g
+    return None   # 未知类型 → 未判分（不抛错，显式计数）
+
+
+def grade_all(items) -> Dict:
+    """批量按类型判分并统计（A3 未判分计数）。
+
+    items = 可迭代的 (answer, ground_truth, answer_type) 三元组（answer_type 可为 None/空 → 推断）。
+    返回 {n, correct, wrong, graded, ungraded, accuracy, ungraded_ratio}：
+    - accuracy 的分母 = 已判分题数（graded），未判分不计入分母当错；
+    - ungraded_ratio = ungraded / n（在总题里的占比，供打印「未判分 n 题，占 x%」）。
+    """
+    correct = wrong = ungraded = 0
+    for answer, ground_truth, answer_type in items:
+        verdict = judge_by_type(answer, ground_truth, answer_type)
+        if verdict is None:
+            ungraded += 1
+        elif verdict:
+            correct += 1
+        else:
+            wrong += 1
+    n = correct + wrong + ungraded
+    graded = correct + wrong
+    return {
+        "n": n,
+        "correct": correct,
+        "wrong": wrong,
+        "graded": graded,
+        "ungraded": ungraded,
+        "accuracy": (correct / graded) if graded else 0.0,
+        "ungraded_ratio": (ungraded / n) if n else 0.0,
+    }
+
+
+def format_ungraded(summary: Dict) -> str:
+    """把 grade_all 的统计格式化成「未判分 n 题，占 x%」一行（A3 可观测要求）。"""
+    return f"未判分 {summary['ungraded']} 题，占 {summary['ungraded_ratio']:.1%}"
 
 
 def aggregate(decisions: List[Tuple[str, bool, float]]) -> Dict:
