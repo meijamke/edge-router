@@ -3,7 +3,8 @@
 决策循环（请求入口设备 = 当次协调者，无持久 master、无 gossip）：
     1. 本机 Wilson 下界达标 且 难度低 → local（本机）
     2. 否则 群内有达标设备 → offload（能力粗筛+Wilson精判+排序，走降本三档交接）
-    3. 都没有 → 端云层：置信度 < θ(slice,K) → cloud；否则本机兜底
+    3. 都没有 → 端云层：置信度 < θ(slice) → cloud；否则本机兜底
+        （K=候选池大小只用于第 2 步 pick_device，不参与置信度 max；端云层是单机判断）
 fan-out 共识（ABC）由调用方按需触发；本编排只做单步决策。
 """
 from __future__ import annotations
@@ -25,7 +26,7 @@ class _Stats(Protocol):
 
 
 class _CloudGate(Protocol):
-    def decide(self, confidence: float, slice_id: int, k: int) -> str: ...
+    def decide(self, confidence: float, slice_id: int) -> str: ...
 
 
 @dataclass
@@ -62,7 +63,9 @@ class Router:
             plan = plan_handoff(self_device.model_family, dst.model_family)
             return RoutingDecision("offload", best, plan.mode, slice_id)
 
-        # 3. 端云：置信度 < θ(slice,K) → cloud；否则本机兜底
-        if self._cloud_gate.decide(confidence, slice_id, len(candidates)) == "cloud":
+        # 3. 端云：置信度 < θ(slice) → cloud；否则本机兜底
+        #    K=候选池大小只用于上一步 pick_device，不参与置信度 max；
+        #    故端云层是「单机置信度判断」，decide 不收 K（见 cloud_gate 模块注释）。
+        if self._cloud_gate.decide(confidence, slice_id) == "cloud":
             return RoutingDecision("cloud", "cloud", "text_recompute", slice_id)
         return RoutingDecision("local", self_device.device_id, "cache", slice_id)

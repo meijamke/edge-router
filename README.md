@@ -14,7 +14,7 @@
 | `src/signals.py` | 免训练信号（confidence_margin / neg_entropy / difficulty） |
 | `src/slicer.py` | 免训练任务切片（查询 K-means 在线分桶） |
 | `src/wilson.py` | Wilson 下界自校准（样本少自动保守） |
-| `src/cloud_gate.py` | 端云决策（θ(slice,K)=base+c·logK + ACI 在线校准） |
+| `src/cloud_gate.py` | 端云决策（θ(slice)=base(slice) + ACI 在线校准；单机路径无 K 修正） |
 | `src/device_router.py` | 端端决策（能力粗筛 + Wilson 精判 + 距离排序） |
 | `src/consensus.py` | ABC 一致性投票 |
 | `src/routeability.py` | routeability 门禁 + 部署承诺边际 |

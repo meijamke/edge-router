@@ -31,7 +31,7 @@ def run_demo() -> Dict:
         def wilson_lb(self, did, sid):
             return wilson.get(did, 0.0)
 
-    router = Router(TaskSlicer(n_clusters=8), _Stats(), CloudGate(c=0.1), bar=0.5)
+    router = Router(TaskSlicer(n_clusters=8), _Stats(), CloudGate(), bar=0.5)
     steps = [
         Step("planner", 1, [3] * 8, "总结这段文字", 0.9, 0.2),   # → local jiuwen
         Step("coder", 1, [5] * 8, "重构这个模块", 0.8, 0.7),      # → offload synco
