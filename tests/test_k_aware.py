@@ -1,4 +1,6 @@
-"""A4b k_aware.py 参数化 + c 估计基线纯函数的单测（B2：基线为配对同源分位比差）。"""
+"""A4b k_aware.py 参数化 + c 估计基线纯函数的单测（B2 配对同源 + B1 分位对齐阈值 θ）。"""
+import math
+
 import pytest
 
 from scripts.k_aware import (
@@ -9,12 +11,42 @@ from scripts.k_aware import (
     parse_datasets,
     resolve,
 )
-from src.eval.harness import bootstrap_max, estimate_c, quantile
+from src.eval.harness import bootstrap_max, escalation_quantile, estimate_c, quantile
 
 
 def test_estimate_c_empty_and_k1():
     assert estimate_c([], 2) == 0.0
     assert estimate_c([0.5], 1) == 0.0   # K=1 时 c·logK 修正应为 0
+    assert estimate_c([0.5], 1, theta=0.8) == 0.0   # θ 路径下 K=1 同样为 0
+
+
+def test_escalation_quantile_matches_theta_operating_point():
+    # P(margin<θ) 严格小于口径：与 cloud_gate「margin<θ → 上云」一致
+    margins = [0.4, 0.5, 0.6, 0.7, 0.8]
+    assert escalation_quantile(margins, 0.65) == pytest.approx(0.6)   # 3/5 严格小于
+    assert escalation_quantile(margins, 0.4) == pytest.approx(0.0)    # 边界：等于不算小于
+    assert escalation_quantile(margins, 0.81) == pytest.approx(1.0)   # 全小于
+    assert escalation_quantile([], 0.5) == 0.0                        # 空样本
+
+
+def test_estimate_c_theta_path_reverses_theta_k():
+    # θ 路径 = 反推 θ(K)：q_θ=P(margin<θ)，θ(K)=Q_{q_θ}(margins_k)，c=(θ(K)−θ)/log k
+    margins = [0.1, 0.3, 0.5, 0.7, 0.9]
+    theta = 0.5
+    q_theta = escalation_quantile(margins, theta)          # 2/5 = 0.4
+    margins_k = bootstrap_max(margins, 2, n_boot=500, seed=3)
+    expected = (quantile(margins_k, q_theta) - theta) / math.log(2)
+    assert estimate_c(margins, 2, theta=theta, n_boot=500, seed=3) == pytest.approx(expected, abs=1e-12)
+    assert estimate_c(margins, 2, theta=theta, n_boot=500, seed=3) > 0.0   # max-of-K 抬高阈值
+
+
+def test_estimate_c_theta_path_ignores_location_shift():
+    # θ 路径同样隔离设备异质：margin 与 θ 同平移，估出的 c 不变
+    device_a = [0.5, 0.625, 0.75, 0.875, 1.0]
+    device_b = [x + 0.5 for x in device_a]
+    c_a = estimate_c(device_a, 3, theta=0.8, n_boot=500, seed=7)
+    c_b = estimate_c(device_b, 3, theta=1.3, n_boot=500, seed=7)
+    assert c_a == pytest.approx(c_b, abs=1e-12)
 
 
 def test_estimate_c_paired_same_source_positive():
@@ -61,17 +93,22 @@ def test_parser_defaults():
     assert args.datasets == "arcc"
     assert args.canonical == str(DEFAULT_CANONICAL)
     assert args.out == str(DEFAULT_OUT)
+    assert args.theta is None       # 未给 θ → 走显式分位 q 路径
+    assert args.q == 0.9            # 默认高分位尾部
 
 
 def test_parser_overrides():
     args = build_parser().parse_args([
         "--canonical", "data/c.json", "--device", "synco",
         "--datasets", "arcc,gsm8k", "--out", "results/out.json",
+        "--theta", "0.85", "--q", "0.8",
     ])
     assert args.canonical == "data/c.json"
     assert args.device == "synco"
     assert args.datasets == "arcc,gsm8k"
     assert args.out == "results/out.json"
+    assert args.theta == 0.85
+    assert args.q == 0.8
 
 
 def test_parse_datasets():
