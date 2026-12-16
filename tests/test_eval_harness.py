@@ -4,6 +4,7 @@ import pytest
 from src.eval.harness import (
     aggregate,
     calibrate_threshold,
+    extract_number,
     judge,
     judge_numeric,
     normalize,
@@ -110,6 +111,68 @@ def test_judge_numeric_invalid_returns_false():
     assert judge_numeric("1/0", "18") is False
     assert judge_numeric("nan", "18") is False
     assert judge_numeric("inf", "18") is False
+
+
+def test_extract_number_answer_marker_priority():
+    # 显式答案标记优先级最高：尾部验算里的等号不抢结果
+    assert extract_number("Answer: 17") == 17.0
+    assert extract_number("Answer: 17. 验算 17×2=34") == 17.0
+    assert extract_number("答案=17") == 17.0
+    assert extract_number("答案：17") == 17.0
+    assert extract_number("ANSWER:  17") == 17.0
+
+
+def test_extract_number_last_equals_rhs():
+    # 无标记时取「最后一步等号右边」，而非最后一个出现的数字
+    assert extract_number("3×4=12，12+5=17") == 17.0
+    assert extract_number("小明有 3 个苹果，又买了 4 个，一共 3+4=7 个") == 7.0
+    assert extract_number("x = -5") == -5.0
+
+
+def test_extract_number_final_answer_line():
+    # 无等号、无标记时落到最终答案行
+    assert extract_number("步骤一……\n步骤二……\n所以答案是 17") == 17.0
+    assert extract_number("第一行是 3\n最后一行是 42") == 42.0
+
+
+def test_extract_number_comma_and_currency_normalized():
+    # 千分位逗号 / 货币符先归一，整段是一个数，不被拆成多个数
+    assert extract_number("1,234") == 1234.0
+    assert extract_number("$18") == 18.0
+    assert extract_number("￥1,200") == 1200.0
+
+
+def test_extract_number_fraction():
+    assert extract_number("1/2") == 0.5
+    assert extract_number("3/4") == 0.75
+    assert extract_number("答案是 1 / 2") == 0.5
+
+
+def test_extract_number_scientific_notation_and_decimal():
+    assert extract_number("1e3") == 1000.0
+    assert extract_number("2.5e2") == 250.0
+    assert extract_number(".5") == 0.5
+
+
+def test_extract_number_returns_none_on_failure():
+    # 失败必须显式返回 None（未判分），不做「取末数值」静默兜底
+    assert extract_number("") is None
+    assert extract_number("这里没有任何数字") is None
+    assert extract_number("The answer is blue") is None
+    assert extract_number("1/0") is None   # 分母为 0 显式失败
+
+
+def test_extract_number_deterministic():
+    # 同一输入同一输出（规则确定，无随机/兜底）
+    samples = ["1,234", "Answer: 17. 验算 17×2=34", "3/4", "12+5=17"]
+    for s in samples:
+        assert extract_number(s) == extract_number(s)
+
+
+def test_extract_number_consistent_with_normalize():
+    # 与 normalize(numeric) 归一化口径一致：去逗号/货币符后数值相同
+    assert extract_number("1,200") == float(normalize("1,200", "numeric"))
+    assert extract_number("$18") == float(normalize("$18", "numeric"))
 
 
 def test_aggregate():

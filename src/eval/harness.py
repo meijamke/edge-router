@@ -46,6 +46,113 @@ def normalize(text: str, answer_type: str) -> str:
     raise ValueError(f"未知 answer_type: {answer_type}")
 
 
+# ---- 数值作答抽取（A2） -------------------------------------------------------
+
+# 全角→半角：把中文/全角标点归一成 ASCII，使「答案：」「＝」「，」「＄」「／」等
+# 与半角版走同一套规则，避免同一答案因书写形式不同被抽成不同结果。
+_FULLWIDTH = str.maketrans({
+    "：": ":", "＝": "=", "，": ",", "．": ".",
+    "＄": "$", "／": "/", "＋": "+", "－": "-",
+})
+
+# 显式答案标记：`答案=` / `答案:` / `Answer:`（大小写无关）。这是模型自报「答案在这之后」
+# 的最强信号，优先级最高。
+_ANSWER_MARKER = re.compile(r"答案\s*[=:]|answer\s*:", re.IGNORECASE)
+
+# 数值 token：分数 `a/b`（整数分子/正整数分母，与 A1 的 _FRACTION_RE 同构）优先，
+# 其次 小数/整数/科学计数法（可带符号）。分数放在前半支：`re.search` 在最左位置取
+# 第一个匹配，`1/2` 会被整体命中而非先取 `1`。
+_NUMBER_TOKEN = re.compile(
+    r"[-+]?\d+\s*/\s*\d+"
+    r"|[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?"
+)
+
+
+def _rhs_of_last_equals(text: str) -> Optional[str]:
+    """返回最后一个「裸等号」右侧的文本；无裸等号返回 None。
+
+    「裸等号」= 左右相邻字符不是比较运算符的部分（排除 `>=` `<=` `==` `!=` `=>` `=<`），
+    因为多步推理里最后一步的结果写在最后一个裸 `=` 右边。
+    """
+    best = -1
+    start = 0
+    while True:
+        i = text.find("=", start)
+        if i == -1:
+            break
+        left = text[i - 1] if i > 0 else ""
+        right = text[i + 1] if i + 1 < len(text) else ""
+        if left not in "<>=!" and right not in "=>":
+            best = i
+        start = i + 1
+    if best == -1:
+        return None
+    return text[best + 1:]
+
+
+def _parse_number_from_region(region: str) -> Optional[float]:
+    """把定位到的区域归一后取第一个数值 token，交给 _parse_number 解析成 float。
+
+    归一与 judge_numeric 同口径（复用 normalize(numeric)：去货币符/千分位逗号/百分号/空白）；
+    随后取第一个数值 token（分数优先命中），再复用 A1 的 _parse_number 解析（分母 0 /
+    空串 / 非法 / 非有限值都显式返回 None，不做任何静默兜底）。
+
+    注：与 A1 的 _parse_number 不同——它只收「归一后的单一数值串」，本函数负责从
+    自由文本区域里先定位出那个 token。
+    """
+    region = normalize(region, "numeric")
+    m = _NUMBER_TOKEN.search(region)
+    if m is None:
+        return None
+    return _parse_number(m.group(0))
+
+
+def _answer_regions(text: str) -> List[str]:
+    """按优先级产出候选答案区域：显式标记之后 → 最后一个裸等号右边 → 最终答案行。
+
+    只做「定位」，不负责解析；extract_number 依序尝试，第一个能解析出数值的区域即为答案。
+    """
+    regions: List[str] = []
+    marker = None
+    for m in _ANSWER_MARKER.finditer(text):
+        marker = m
+    if marker is not None:
+        regions.append(text[marker.end():])
+    rhs = _rhs_of_last_equals(text)
+    if rhs is not None:
+        regions.append(rhs)
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if lines:
+        regions.append(lines[-1].strip())
+    return regions
+
+
+def extract_number(content: str) -> Optional[float]:
+    """从模型数值题作答中确定性抽取「最终答案数值」（A2）。
+
+    语义：要抽的是「模型最终得到的那个数」（显式答案 / 最终表达式的结果 / 最终答案行），
+    不是「文本里最后出现的数字」。同一输入必得同一输出；任何定位或解析失败都显式返回
+    None（供下游计入「未判分」），**不再保留「取末数值」这类静默兜底**。
+
+    定位优先级（先命中先得）：
+      1. 显式答案标记 `答案=` / `答案:` / `Answer:`（大小写无关）之后；
+      2. 最后一个裸等号 `=` 右边（多步推理最后一步的结果，如 `12+5=17` → 17）；
+      3. 最终答案行（最后一条非空行）。
+    命中的区域先归一（全角→半角、去千分位逗号/货币符，与 normalize(numeric) 同口径；
+    分数 `a/b` 求值），再取第一个数值 token 解析成 float。
+    """
+    if not content:
+        return None
+    text = content.translate(_FULLWIDTH).strip()
+    if not text:
+        return None
+    for region in _answer_regions(text):
+        value = _parse_number_from_region(region)
+        if value is not None:
+            return value
+    return None
+
+
 def judge(answer: str, ground_truth: str, mode: str = "lenient") -> bool:
     """判分：exact=归一化全等；lenient=ground_truth 含于 answer（大写子串）。
 
