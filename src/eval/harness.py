@@ -7,11 +7,14 @@ from __future__ import annotations
 
 import math
 import random
+import re
 import statistics
 from bisect import bisect_left
 from collections import Counter
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
+
+_FRACTION_RE = re.compile(r"^([+-]?\d+)\s*/\s*(\d+)\s*$")
 
 
 @dataclass
@@ -27,7 +30,8 @@ def normalize(text: str, answer_type: str) -> str:
     gt 与模型答案进入 judge / judge_numeric 之前都先经过本函数：
     - 一律 strip 前后空白（消除「gsm8k 有 strip、其它没有」这类分支差异）；
     - letter：转大写，大小写无关；
-    - numeric：去千分位逗号与货币符（$／￥），统一数值字符串口径；
+    - numeric：去货币符（$／￥）、千分位逗号、百分号与全部空白，统一数值字符串口径
+      （百分号按 A1 口径作格式符剥离，不做 ÷100 换算；分数/科学计数法留待 judge_numeric 解析）；
     - 其它类型显式抛错（不静默落到错误口径）。
 
     新增数据集无需重复写归一逻辑，按题目的 answer_type 传入即可。
@@ -36,9 +40,9 @@ def normalize(text: str, answer_type: str) -> str:
     if answer_type == "letter":
         return text.upper()
     if answer_type == "numeric":
-        for ch in (",", "$", "￥"):
+        for ch in (",", "$", "￥", "%"):
             text = text.replace(ch, "")
-        return text
+        return "".join(text.split())
     raise ValueError(f"未知 answer_type: {answer_type}")
 
 
@@ -58,6 +62,46 @@ def judge(answer: str, ground_truth: str, mode: str = "lenient") -> bool:
     if mode == "lenient":
         return g in a
     raise ValueError(f"未知判分模式: {mode}")
+
+
+def _parse_number(text: str) -> Optional[float]:
+    """把归一后的数值字符串解析为 float（A1 数值口径的解析一步）。
+
+    - 简单分数 `a/b`（整数分子/正整数分母）→ 小数；分母为 0 显式返回 None；
+    - 其它交给 `float`（科学计数法如 `1e3` 原样保留、可正确解析）；
+    - 空串 / 解析失败 / 非有限值（nan、inf）显式返回 None，供上层计入「未判分」，
+      绝不静默兜成某个数值。
+    """
+    m = _FRACTION_RE.fullmatch(text)
+    if m:
+        denominator = int(m.group(2))
+        if denominator == 0:
+            return None
+        return int(m.group(1)) / denominator
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
+
+
+def judge_numeric(answer: str, ground_truth: str) -> bool:
+    """数值等价判分（A1）：数学题数值等价 ≠ 字符串相等，`18.0` 与 `18`、`1,200`、`$18` 判对。
+
+    answer 与 ground_truth 同口径归一（normalize numeric：去货币符/千分位逗号/百分号/空白，
+    分数 a/b → 小数）后解析为 float，按 `|a−b| ≤ max(1e-6, 1e-9×|b|)` 判等价：
+    - 绝对容差 1e-6 兜底日常量级（`18.0` vs `18`、`0.5` vs `0.4999999`）；
+    - 相对项 1e-9×|b| 只对极大数放大容差（`1e12` 级别的舍入差不再误判）。
+
+    任一解析失败显式返回 False，交由上层计入「未判分」，不静默吞成「判错」；
+    与字母判分 judge 走不同入口，互不影响。
+    """
+    a = _parse_number(normalize(answer, "numeric"))
+    g = _parse_number(normalize(ground_truth, "numeric"))
+    if a is None or g is None:
+        return False
+    tolerance = max(1e-6, 1e-9 * abs(g))
+    return abs(a - g) <= tolerance
 
 
 def aggregate(decisions: List[Tuple[str, bool, float]]) -> Dict:
