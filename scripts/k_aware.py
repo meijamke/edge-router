@@ -1,5 +1,5 @@
 """K-aware c 标定脚本（A4b 参数化落地载体）：读 canonical 题集 → 单机直连 llama.cpp 采 margin
-→ 均值差基线估 c → 写出 JSON。B1/B2/B3 将替换估计口径（分位点对齐 + 配对同源 + CI），不改默认 c。
+→ 配对同源基线估 c → 写出 JSON。B2 已把基线改为同源配对分位比差；B1 将细化分位点对齐、B3 加 CI，不改默认 c。
 
 用法：python scripts/k_aware.py [--canonical PATH] [--device NAME] [--datasets a,b,c] [--out PATH]
   默认 canonical = <repo_root>/results/canonical_questions.json
@@ -20,7 +20,7 @@ from typing import List, Tuple
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from src.eval.harness import bootstrap_max, estimate_c
+from src.eval.harness import estimate_c
 from src.lianlian.llama_cpp import extract_pairs, margin_mean, send_chat_logprobs
 from src.lianlian.ssh_ollama import warm
 
@@ -38,7 +38,7 @@ DEFAULT_K = 2
 def build_parser() -> argparse.ArgumentParser:
     """argparse 暴露 --canonical/--device/--datasets/--out，默认值安全、可覆盖、无绝对路径。"""
     p = argparse.ArgumentParser(
-        description="K-aware c 标定：读 canonical 题集、单机采 margin、均值差基线估 c",
+        description="K-aware c 标定：读 canonical 题集、单机采 margin、配对同源基线估 c",
     )
     p.add_argument("--canonical", type=str, default=str(DEFAULT_CANONICAL),
                    help="canonical 题集 JSON 路径（默认 <repo_root>/results/canonical_questions.json）")
@@ -90,9 +90,8 @@ def main(argv: List[str] | None = None) -> int:
     datasets = parse_datasets(args.datasets)
 
     rows = gather_margins(canonical, args.device, datasets)
-    margins_one = [m for m, _, _ in rows]
-    margins_k = bootstrap_max(margins_one, DEFAULT_K)
-    c = estimate_c(margins_one, margins_k, DEFAULT_K)
+    margins = [m for m, _, _ in rows]
+    c = estimate_c(margins, DEFAULT_K)
 
     per_ds: dict = defaultdict(list)
     for m, ds, _ in rows:
@@ -101,11 +100,11 @@ def main(argv: List[str] | None = None) -> int:
     result = {
         "c": round(c, 6),
         "k": DEFAULT_K,
-        "method": "mean-difference baseline (A4b); B1/B2/B3 will refine",
+        "method": "paired same-source baseline (B2): same-device K=1 vs K=K quantile difference / log(k)",
         "device": args.device,
         "datasets": datasets,
         "n": len(rows),
-        "mean_margin": round(sum(margins_one) / len(margins_one), 6) if margins_one else None,
+        "mean_margin": round(sum(margins) / len(margins), 6) if margins else None,
         "per_dataset_mean_margin": {
             ds: round(sum(ms) / len(ms), 6) for ds, ms in sorted(per_ds.items())
         },

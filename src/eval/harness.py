@@ -8,7 +8,6 @@ from __future__ import annotations
 import math
 import random
 import re
-import statistics
 from bisect import bisect_left
 from collections import Counter
 from dataclasses import dataclass
@@ -149,13 +148,33 @@ def calibrate_threshold(margin_correct: List[Tuple[float, bool]], cost_weight: f
     return best_theta, best_score
 
 
+def quantile(xs: List[float], q: float) -> float:
+    """线性插值分位数（与 numpy.percentile 的默认 linear 口径一致，不引入 numpy）。
+
+    q ∈ [0, 1]；xs 必须非空。B2 把 c 估计对齐到阈值 θ 实际作用的高分位，
+    故先把「单机分布」与「K 台取 max 分布」映射到同一分位再比差。
+    """
+    if not xs:
+        raise ValueError("分位目标为空")
+    ordered = sorted(xs)
+    n = len(ordered)
+    pos = q * (n - 1)
+    lo = math.floor(pos)
+    hi = math.ceil(pos)
+    if lo == hi:
+        return ordered[lo]
+    frac = pos - lo
+    return ordered[lo] + (ordered[hi] - ordered[lo]) * frac
+
+
 def bootstrap_max(margins: List[float], k: int, n_boot: int = 1000, seed: int = 0) -> List[float]:
     """单机 margin 自举出「K 台独立取 max」的 margin 分布（同源、不含设备异质）。
 
     每次自举：从 margins 有放回抽 k 个、取 max，模拟「K 台同分布设备各自独立采样、取最高置信度」
     的随机撑高效应（对应 cloud_gate 的 c·logK 修正）。固定 seed 保证可复现；空输入或 k≤1 返回 []。
 
-    注意：这是 A4b 落地载体给的**基线口径**（均值膨胀）；B1/B2 将改为「阈值作用分位点对齐 + 配对同源」。
+    注意：它只生成**同一设备**的 K=K 组态分布；与 K=1 组态（margins 本身）同源，
+    两者的同一分位差才是纯 K 效应，是 B2 配对同源基线的一半（另一半见 estimate_c）。
     """
     if not margins or k <= 1:
         return []
@@ -164,14 +183,23 @@ def bootstrap_max(margins: List[float], k: int, n_boot: int = 1000, seed: int = 
     return [max(margins[rng.randrange(n)] for _ in range(k)) for _ in range(n_boot)]
 
 
-def estimate_c(margins_one: List[float], margins_k: List[float], k: int) -> float:
-    """K-aware 基线估 c：c = (mean(margins_k) − mean(margins_one)) / log(k)。
+def estimate_c(margins: List[float], k: int, q: float = 0.9,
+               n_boot: int = 1000, seed: int = 0) -> float:
+    """K-aware 基线估 c（B2 配对同源）：c = [Q_q(margins_k) − Q_q(margins)] / log(k)。
 
-    margins_one = K=1 单机 margin；margins_k = 「K 台取 max」的 margin（见 bootstrap_max）。
-    k≤1 或任一样本为空返回 0（K=1 时 c·logK 修正应为 0）。
+    margins = 同一设备在 K=1 组态下的单机 margin 样本（唯一输入，结构上只能传一台设备）；
+    margins_k = 从**同一份** margins 自举「K 台同分布设备各自独立取 max」的 margin（见 bootstrap_max）。
 
-    基线用**均值差**量 c；B1 将改为分位点对齐、B2 改为配对同源，B3 把关后才会改 CloudGate 默认 c=0.1。
+    基线隔离「K 效应」、不含设备异质项：
+    - 配对：K=1 与 K=K 两个组态共享同一份设备样本，按**同一分位 q** 成对比较，
+      而非两台不同设备的均值比差 / 取 min（不做 min(mean1, mean2) 这类跨设备基线）。
+    - 设备异质性不混入 c：换一台基线水平不同（仅位置平移）的设备，估出的 c 不变。
+    - 分位 q 对齐到阈值 θ 实际作用的高分位（低 margin→上云），与 B1 的分位口径一致。
+    - k≤1 或无样本返回 0（K=1 时 c·logK 修正应为 0）。
     """
-    if k <= 1 or not margins_one or not margins_k:
+    if k <= 1 or not margins:
         return 0.0
-    return (statistics.fmean(margins_k) - statistics.fmean(margins_one)) / math.log(k)
+    margins_k = bootstrap_max(margins, k, n_boot=n_boot, seed=seed)
+    if not margins_k:
+        return 0.0
+    return (quantile(margins_k, q) - quantile(margins, q)) / math.log(k)

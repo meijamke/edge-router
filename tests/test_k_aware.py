@@ -1,5 +1,5 @@
-"""A4b k_aware.py 参数化 + c 估计基线纯函数的单测。"""
-import math
+"""A4b k_aware.py 参数化 + c 估计基线纯函数的单测（B2：基线为配对同源分位比差）。"""
+import pytest
 
 from scripts.k_aware import (
     DEFAULT_CANONICAL,
@@ -9,26 +9,36 @@ from scripts.k_aware import (
     parse_datasets,
     resolve,
 )
-from src.eval.harness import bootstrap_max, estimate_c
+from src.eval.harness import bootstrap_max, estimate_c, quantile
 
 
 def test_estimate_c_empty_and_k1():
-    assert estimate_c([], [], 2) == 0.0
-    assert estimate_c([0.5], [0.6], 1) == 0.0   # K=1 时 c·logK 修正应为 0
+    assert estimate_c([], 2) == 0.0
+    assert estimate_c([0.5], 1) == 0.0   # K=1 时 c·logK 修正应为 0
 
 
-def test_estimate_c_mean_diff_baseline():
-    # c = (mean(margins_k) - mean(margins_one)) / log(k)
-    margins_one = [0.5, 0.5]
-    margins_k = [0.7, 0.7]
-    expected = (0.7 - 0.5) / math.log(2)
-    assert abs(estimate_c(margins_one, margins_k, 2) - expected) < 1e-9
+def test_estimate_c_paired_same_source_positive():
+    # 同一设备 K=1 样本；K=K 自举取 max 撑高高分位 → 纯 K 效应给出正 c
+    margins = [0.4, 0.5, 0.6, 0.7, 0.8]
+    assert estimate_c(margins, 3) > 0.0
 
 
-def test_estimate_c_positive_when_k_inflates():
-    margins_one = [0.4, 0.5, 0.6]
-    margins_k = [0.6, 0.7, 0.8]
-    assert estimate_c(margins_one, margins_k, 3) > 0.0
+def test_estimate_c_ignores_device_location_shift():
+    # 基线不含设备异质项：两台设备基线水平不同（仅位置平移）但形状相同 → 估出相同 c
+    # （同一 seed 下自举抽到的样本索引一致，max 与分位都对平移等变）
+    device_a = [0.5, 0.625, 0.75, 0.875, 1.0]
+    device_b = [x + 0.5 for x in device_a]
+    c_a = estimate_c(device_a, 3, q=0.8, n_boot=500, seed=7)
+    c_b = estimate_c(device_b, 3, q=0.8, n_boot=500, seed=7)
+    assert c_a == pytest.approx(c_b, abs=1e-12)
+
+
+def test_quantile_linear_interpolation():
+    # 线性插值分位数：中位数与端点
+    assert quantile([0.0, 0.5, 1.0], 0.5) == pytest.approx(0.5)
+    assert quantile([0.0, 0.5, 1.0], 0.0) == pytest.approx(0.0)
+    assert quantile([0.0, 0.5, 1.0], 1.0) == pytest.approx(1.0)
+    assert quantile([0.0, 0.5, 1.0], 0.25) == pytest.approx(0.25)
 
 
 def test_bootstrap_max_empty_or_k1():
