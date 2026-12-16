@@ -512,3 +512,36 @@ def estimate_c(margins: List[float], k: int, q: float = 0.9,
         q_theta = escalation_quantile(margins, theta)
         return (quantile(margins_k, q_theta) - theta) / math.log(k)
     return (quantile(margins_k, q) - quantile(margins, q)) / math.log(k)
+
+
+def estimate_c_ci(margins: List[float], k: int, q: float = 0.9,
+                  theta: Optional[float] = None,
+                  n_boot: int = 1000, seed: int = 0,
+                  ci: float = 0.95) -> Dict[str, float]:
+    """estimate_c 的 bootstrap（百分位）置信区间（B3）。
+
+    外循环把 margins 当作有限总体做**有放回重抽样**（bootstrap）：每次抽 n 个 margin，
+    用与点估计完全相同的 estimate_c 口径重算一个 c；对这批 c 的 bootstrap 分布取
+    (1−ci)/2 与 1−(1−ci)/2 分位作下/上界。内层 estimate_c 固定用同一 seed（同一 Monte
+    Carlo 轨迹），使区间只反映 margins 本身的抽样不确定性，而不被 bootstrap_max 的 MC
+    噪声撑宽——n 越小区间越宽，正好把「n=40 单数据集不能当定论」显式化（B3 门禁）。
+
+    k≤1 或无样本：c 恒为 0（与 estimate_c 一致），CI 恒为 [0, 0]。
+    返回 {"point", "ci_low", "ci_high", "n", "n_boot", "ci"}。
+    """
+    if k <= 1 or not margins:
+        return {"point": 0.0, "ci_low": 0.0, "ci_high": 0.0,
+                "n": len(margins), "n_boot": n_boot, "ci": ci}
+    point = estimate_c(margins, k, q=q, theta=theta, n_boot=n_boot, seed=seed)
+    rng = random.Random(seed)
+    n = len(margins)
+    samples: List[float] = []
+    for _ in range(n_boot):
+        resampled = [margins[rng.randrange(n)] for _ in range(n)]
+        samples.append(estimate_c(resampled, k, q=q, theta=theta,
+                                  n_boot=n_boot, seed=seed))
+    alpha = 1.0 - ci
+    ci_low = quantile(samples, alpha / 2)
+    ci_high = quantile(samples, 1 - alpha / 2)
+    return {"point": point, "ci_low": ci_low, "ci_high": ci_high,
+            "n": n, "n_boot": n_boot, "ci": ci}
