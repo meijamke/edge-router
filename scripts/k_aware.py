@@ -1,10 +1,14 @@
 """K-aware c 标定脚本（A4b 参数化落地载体）：读 canonical 题集 → 单机直连 llama.cpp 采 margin
-→ 配对同源基线估 c → 写出 JSON。B2 已把基线改为同源配对分位比差；B1 将细化分位点对齐、B3 加 CI，不改默认 c。
+→ 配对同源基线估 c → 写出 JSON。B2 已把基线改为同源配对分位比差；B1 已把分位对齐到阈值 θ
+的实际作用点（传 --theta 时按 P(margin<θ) 反推分位，等价于反推 θ(K)）；B3 加 CI，不改默认 c。
 
-用法：python scripts/k_aware.py [--canonical PATH] [--device NAME] [--datasets a,b,c] [--out PATH]
+用法：python scripts/k_aware.py [--canonical PATH] [--device NAME] [--datasets a,b,c]
+                              [--theta FLOAT] [--q FLOAT] [--out PATH]
   默认 canonical = <repo_root>/results/canonical_questions.json
        device    = jiuwen
        datasets  = arcc
+       theta     = None（未给出 → 用 --q 的显式分位）
+       q         = 0.9（仅 --theta 未给出时生效；max-of-K 撑高效应集中的高分位尾部）
        out       = <repo_root>/results/k_aware_c.json
   相对路径一律相对**仓库根**解析（pathlib），换机/换设备不用改代码。
 """
@@ -36,7 +40,7 @@ DEFAULT_K = 2
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """argparse 暴露 --canonical/--device/--datasets/--out，默认值安全、可覆盖、无绝对路径。"""
+    """argparse 暴露 --canonical/--device/--datasets/--theta/--q/--out，默认值安全、可覆盖、无绝对路径。"""
     p = argparse.ArgumentParser(
         description="K-aware c 标定：读 canonical 题集、单机采 margin、配对同源基线估 c",
     )
@@ -46,6 +50,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="采样设备名（默认 jiuwen）")
     p.add_argument("--datasets", type=str, default=DEFAULT_DATASETS,
                    help="逗号分隔的数据集名（默认 arcc）")
+    p.add_argument("--theta", type=float, default=None,
+                   help="上云阈值 θ：给出时按 θ 在 margin 分布上的实际作用分位 P(margin<θ) 估 c"
+                        "（B1 分位对齐，等价反推 θ(K)）；默认 None → 用 --q 的显式分位")
+    p.add_argument("--q", type=float, default=0.9,
+                   help="显式分位 q（仅 --theta 未给出时生效）；默认 0.9 = max-of-K 撑高效应集中的高分位尾部")
     p.add_argument("--out", type=str, default=str(DEFAULT_OUT),
                    help="输出 JSON 路径（默认 <repo_root>/results/k_aware_c.json）")
     return p
@@ -91,16 +100,25 @@ def main(argv: List[str] | None = None) -> int:
 
     rows = gather_margins(canonical, args.device, datasets)
     margins = [m for m, _, _ in rows]
-    c = estimate_c(margins, DEFAULT_K)
+    c = estimate_c(margins, DEFAULT_K, q=args.q, theta=args.theta)
 
     per_ds: dict = defaultdict(list)
     for m, ds, _ in rows:
         per_ds[ds].append(m)
 
+    # 记下本次 c 用的分位口径：θ 路径（与判据自洽）还是显式 q 路径（默认高分位尾部）
+    quantile_basis = (
+        f"theta-aligned (B1): q=P(margin<θ), θ={args.theta}"
+        if args.theta is not None
+        else f"explicit quantile q={args.q} (default high tail; pass --theta to align with θ)"
+    )
     result = {
         "c": round(c, 6),
         "k": DEFAULT_K,
         "method": "paired same-source baseline (B2): same-device K=1 vs K=K quantile difference / log(k)",
+        "quantile_basis": quantile_basis,
+        "theta": args.theta,
+        "q": args.q,
         "device": args.device,
         "datasets": datasets,
         "n": len(rows),

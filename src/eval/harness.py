@@ -274,6 +274,23 @@ def quantile(xs: List[float], q: float) -> float:
     return ordered[lo] + (ordered[hi] - ordered[lo]) * frac
 
 
+def escalation_quantile(margins: List[float], theta: float) -> float:
+    """阈值 θ 在 margin 分布上的实际操作分位 q_θ = P(margin < θ)（低 margin → 上云）。
+
+    与 cloud_gate / calibrate_threshold 的「margin < θ → 上云」口径一致：统计**严格小于** θ
+    的样本占比（bisect_left 落在第一个 ≥θ 的位置，其下标即严格小于 θ 的样本数）。
+    这就是「固定阈值 θ 下 K=1 组态的上云率」。
+
+    B1 用它把 estimate_c 的分位对齐到 θ 的实际作用点：给定 θ → 反推 q_θ → 在同一分位下
+    比较 K=1 与 K=K（取 max）两个组态的阈值（等价于反推 θ(K)），见 estimate_c。
+    空样本返回 0.0（无数据 → 无上云率）。
+    """
+    if not margins:
+        return 0.0
+    ordered = sorted(margins)
+    return bisect_left(ordered, theta) / len(ordered)
+
+
 def bootstrap_max(margins: List[float], k: int, n_boot: int = 1000, seed: int = 0) -> List[float]:
     """单机 margin 自举出「K 台独立取 max」的 margin 分布（同源、不含设备异质）。
 
@@ -291,22 +308,33 @@ def bootstrap_max(margins: List[float], k: int, n_boot: int = 1000, seed: int = 
 
 
 def estimate_c(margins: List[float], k: int, q: float = 0.9,
+               theta: Optional[float] = None,
                n_boot: int = 1000, seed: int = 0) -> float:
-    """K-aware 基线估 c（B2 配对同源）：c = [Q_q(margins_k) − Q_q(margins)] / log(k)。
+    """K-aware 基线估 c（B2 配对同源 + B1 分位对齐阈值 θ）：c = 阈值抬升量 / log(k)。
 
     margins = 同一设备在 K=1 组态下的单机 margin 样本（唯一输入，结构上只能传一台设备）；
     margins_k = 从**同一份** margins 自举「K 台同分布设备各自独立取 max」的 margin（见 bootstrap_max）。
+    基线隔离「K 效应」、不含设备异质项：K=1 与 K=K 两个组态共享同一份设备样本、按同一分位
+    成对比较，而非两台不同设备的均值比差 / 取 min（不做 min(mean1, mean2) 这类跨设备基线）。
 
-    基线隔离「K 效应」、不含设备异质项：
-    - 配对：K=1 与 K=K 两个组态共享同一份设备样本，按**同一分位 q** 成对比较，
-      而非两台不同设备的均值比差 / 取 min（不做 min(mean1, mean2) 这类跨设备基线）。
-    - 设备异质性不混入 c：换一台基线水平不同（仅位置平移）的设备，估出的 c 不变。
-    - 分位 q 对齐到阈值 θ 实际作用的高分位（低 margin→上云），与 B1 的分位口径一致。
-    - k≤1 或无样本返回 0（K=1 时 c·logK 修正应为 0）。
+    B1 把分位口径对齐到阈值 θ 的实际作用点（θ 作用在 margin 的高分位：margin<θ → 上云），
+    两种等价口径按是否传 theta 二选一：
+    - θ 路径（传 theta）：先反推 θ 在 K=1 分布上的操作分位 q_θ = P(margin<θ)
+      （escalation_quantile，即固定 θ 下的上云率），再取 K=K 组态在**同一分位**下的阈值
+      θ(K) = Q_{q_θ}(margins_k)，c = (θ(K) − θ) / log(k)。这是「固定 θ 下上云率变化」反推
+      θ(K) 的口径，θ 本身作参考点，无需假设固定 q。
+    - q 路径（不传 theta，向后兼容）：显式指定分位 q，c = (Q_q(margins_k) − Q_q(margins))/log(k)。
+      默认 q=0.9 是 max-of-K 撑高效应集中的**高分位尾部**，仅是可覆盖的默认值、不是 θ 的
+      替代——一旦有 θ，应走 θ 路径让分位与判据自洽。
+
+    k≤1 或无样本返回 0（K=1 时 c·logK 修正应为 0）。
     """
     if k <= 1 or not margins:
         return 0.0
     margins_k = bootstrap_max(margins, k, n_boot=n_boot, seed=seed)
     if not margins_k:
         return 0.0
+    if theta is not None:
+        q_theta = escalation_quantile(margins, theta)
+        return (quantile(margins_k, q_theta) - theta) / math.log(k)
     return (quantile(margins_k, q) - quantile(margins, q)) / math.log(k)
