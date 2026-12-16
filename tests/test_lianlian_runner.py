@@ -15,7 +15,7 @@ class _Stats:
 
 
 def _router(m):
-    return Router(TaskSlicer(n_clusters=4), _Stats(m), CloudGate(c=0.0),
+    return Router(TaskSlicer(n_clusters=4), _Stats(m), CloudGate(),
                   bar=0.5, difficulty_threshold=0.5)
 
 

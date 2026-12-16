@@ -16,7 +16,7 @@ class _Stats:
 
 
 def _router(wilson_map):
-    return Router(TaskSlicer(n_clusters=4), _Stats(wilson_map), CloudGate(c=0.0),
+    return Router(TaskSlicer(n_clusters=4), _Stats(wilson_map), CloudGate(),
                   bar=0.5, difficulty_threshold=0.5)
 
 
