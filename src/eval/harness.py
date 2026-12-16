@@ -18,13 +18,36 @@ class Question:
     need: List[float]
 
 
+def normalize(text: str, answer_type: str) -> str:
+    """判分前统一归一化入口（A4a）：所有分支共用一套口径，不散落在单个数据集里。
+
+    gt 与模型答案进入 judge / judge_numeric 之前都先经过本函数：
+    - 一律 strip 前后空白（消除「gsm8k 有 strip、其它没有」这类分支差异）；
+    - letter：转大写，大小写无关；
+    - numeric：去千分位逗号与货币符（$／￥），统一数值字符串口径；
+    - 其它类型显式抛错（不静默落到错误口径）。
+
+    新增数据集无需重复写归一逻辑，按题目的 answer_type 传入即可。
+    """
+    text = text.strip()
+    if answer_type == "letter":
+        return text.upper()
+    if answer_type == "numeric":
+        for ch in (",", "$", "￥"):
+            text = text.replace(ch, "")
+        return text
+    raise ValueError(f"未知 answer_type: {answer_type}")
+
+
 def judge(answer: str, ground_truth: str, mode: str = "lenient") -> bool:
-    """判分：exact=归一化全等；lenient=ground_truth 含于 answer（小写子串）。
+    """判分：exact=归一化全等；lenient=ground_truth 含于 answer（大写子串）。
 
     真值缺失（gt 空）返回 False，避免脏真值把 KPI 静默判成全对；非法 mode 抛错。
+    answer 与 ground_truth 统一经 normalize(letter) 归一（单一入口，见 A4a），
+    不再在各判分路径里各自 strip/lower。
     """
-    a = answer.strip().lower()
-    g = ground_truth.strip().lower()
+    a = normalize(answer, "letter")
+    g = normalize(ground_truth, "letter")
     if not g:
         return False
     if mode == "exact":

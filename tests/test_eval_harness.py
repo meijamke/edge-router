@@ -1,7 +1,7 @@
 """eval harness 判分/聚合/阈值标定的单测。"""
 import pytest
 
-from src.eval.harness import aggregate, calibrate_threshold, judge
+from src.eval.harness import aggregate, calibrate_threshold, judge, normalize
 
 
 def test_judge_exact_and_lenient():
@@ -17,6 +17,36 @@ def test_judge_empty_gt_returns_false():
 def test_judge_unknown_mode_raises():
     with pytest.raises(ValueError):
         judge("a", "a", "unknown")
+
+
+def test_normalize_letter_strips_and_uppercases():
+    assert normalize("  paris  ", "letter") == "PARIS"
+    assert normalize("Paris", "letter") == "PARIS"
+
+
+def test_normalize_numeric_strips_commas_and_currency():
+    assert normalize("1,200", "numeric") == "1200"
+    assert normalize("$18", "numeric") == "18"
+    assert normalize("￥18", "numeric") == "18"
+
+
+def test_normalize_unknown_type_raises():
+    with pytest.raises(ValueError):
+        normalize("a", "unknown")
+
+
+def test_judge_consistent_across_gt_formats():
+    # 同一真值不同格式（前后空白 / 大小写）在字母口径下判分一致
+    assert judge("Paris", "  paris  ", "exact") is True
+    assert judge("PARIS", "paris", "exact") is True
+    assert judge("  Paris  ", "paris", "exact") is True
+
+
+def test_normalize_numeric_same_gt_different_formats_consistent():
+    # 同一数值真值不同格式（千分位逗号 / 货币符）归一后口径一致，供 judge_numeric 复用
+    assert normalize("1,200", "numeric") == normalize("1200", "numeric") == "1200"
+    assert normalize("$18", "numeric") == normalize("18", "numeric") == "18"
+    assert normalize(" ￥1,200 ", "numeric") == "1200"
 
 
 def test_aggregate():
