@@ -18,7 +18,7 @@ from typing import List, Tuple
 
 import paramiko
 
-from .ssh_ollama import MODEL, NODES, warm
+from .ssh_ollama import MODEL, get_nodes, warm
 
 Pair = Tuple[float, float]   # (top1_prob, top2_prob)
 
@@ -53,7 +53,7 @@ def margin_mean(pairs: List[Pair]) -> float:
 
 def find_port(device_id: str) -> int:
     """SSH 找到 ollama 内部 llama.cpp 的端口（命令行含 --model …/ollama/models/blobs 的那个）。"""
-    ip, user, pwd = NODES[device_id]
+    ip, user, pwd = get_nodes()[device_id]
     c = paramiko.SSHClient()
     c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     c.connect(ip, username=user, password=pwd, timeout=15, look_for_keys=False, allow_agent=False)
@@ -85,7 +85,7 @@ def send_chat_logprobs(device_id: str, prompt: str, n_probs: int = 2,
     响应非法/失败打 stderr 告警（不静默）。
     """
     port = _find_port_or_warm(device_id)
-    ip, user, pwd = NODES[device_id]
+    ip, user, pwd = get_nodes()[device_id]
     body = json.dumps({
         "model": MODEL,
         "messages": [{"role": "user", "content": prompt}],
