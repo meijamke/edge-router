@@ -37,12 +37,24 @@ def pick_device(need: List[float], candidates: List[DeviceInfo],
     cache_hit/prefix_hash 提供前缀命中优先：在 Wilson 精判之后、距离排序之前，若提供了
     cache_hit 且幸存者中有 cache_hit(did, prefix_hash) 命中者 → 命中者按距离排序优先；
     无命中或未传 cache_hit → 退化为现状距离排序（向后兼容）。cache_hit O(1) 查表近零成本。
+
+    优先级口径（显式）：**粘性（last_target）先于前缀命中（cache_hit）**。两个信号都
+    「省 prefill」，但省的量不同，按「谁省 prefill 更多」量化取序：
+      · 粘住目标 A：A 连续处理各步，其缓存已含「共享前缀 + 已累积步骤 token」，本步只
+        补「当前步新增 token」→ 省下 ≈ 共享前缀 + 已累积步骤 token。
+      · 切到命中目标 B：B 只命中「共享前缀」，步骤专属/累积 token 仍需重新 prefill →
+        省下 ≈ 共享前缀。
+    「已累积步骤 token ≥ 0」恒成立 → 粘性省下 ≥ 命中省下，故默认粘性优先。若真机实测
+    「共享前缀远长于步骤增量、切缓存更省」，把 cache_hit 判断提到 last_target 之前即可
+    （两者仍是可选入参、缺省退化，向后兼容不变）。
     """
     # 1. 能力粗筛：每维能力 >= 需求
     def fits(d: DeviceInfo) -> bool:
         return all(c >= n for c, n in zip(d.capability, need))
 
-    # 决策粘性：上次目标仍在线、仍装得下、Wilson 仍达标 → 保持（免重选/免重 prefill）
+    # 第一优先：粘性（last_target）先于前缀命中（cache_hit），量化判据见 docstring
+    # （粘性省「共享前缀 + 已累积步骤 token」≥ 命中省「共享前缀」；若实测切缓存更省，
+    #   把下方 cache_hit 段上移到此判断之前即可，两者仍可选入参、缺省退化）。
     if last_target is not None:
         prev = next((d for d in candidates if d.device_id == last_target), None)
         if prev is not None and fits(prev) \
@@ -54,7 +66,8 @@ def pick_device(need: List[float], candidates: List[DeviceInfo],
     survivors = [d for d in survivors if wilson_lb(d.device_id, slice_id) >= bar]
     if not survivors:
         return None
-    # 前缀命中者优先（可选）：命中者内仍按距离排序；无命中/未传 cache_hit → 距离排序
+    # 第二优先：前缀命中者优先（仅粘性未命中/未传时生效）。命中者内仍按距离排序；
+    # 无命中或未传 cache_hit → 退化为距离排序。
     if cache_hit is not None:
         hits = [d for d in survivors if cache_hit(d.device_id, prefix_hash)]
         if hits:

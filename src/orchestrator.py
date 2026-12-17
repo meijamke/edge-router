@@ -58,6 +58,16 @@ class Router:
         """未注入 CacheRegistry 时返回 None（cache_hit=None，整体退化为现状）。"""
         return None if self._cache_registry is None else self._cache_registry.cache_hit
 
+    def _reset_sticky(self) -> None:
+        """local/cloud 决策后清空粘性，避免跨本机步骤粘住已冷的目标。
+
+        `_last_target` 只在 offload 路径更新；local/cloud 步骤里旧 offload 目标没有处理
+        本步 context，其前缀缓存未必热，继续粘住会白付 prefill。故每次非 offload 决策后
+        清空，粘性只在「连续 offload 步骤」内生效。
+        """
+        self._last_target = None
+        self._last_key = None
+
     def route_step(self, need: List[float], self_device: DeviceInfo, context: str,
                    candidates: List[DeviceInfo], confidence: float,
                    difficulty: float, prefix: Optional[str] = None) -> RoutingDecision:
@@ -67,12 +77,22 @@ class Router:
         按「前缀截取口径」显式截取后传入；路由层只对 prefix 求缓存 key，不解析 context
         结构（守住「只决策」边界）。prefix=None（口径未落地）时退化为对整段 context 哈希，
         属占位接线：真机验证「前缀缓存省 prefill」收益前必须先由数据面传入 prefix。
+
+        粘性 vs 前缀命中优先级口径：两步按「谁省 prefill 更多」量化取序 —— 粘性（粘住上次
+        offload 目标，其缓存含「共享前缀 + 已累积步骤 token」）省下 ≥ 前缀命中（切到仅命中
+        「共享前缀」的他机，仍需重 prefill 步骤 token），故粘性优先，`pick_device` 先判
+        `last_target` 再判 `cache_hit`（缺省可保，两者仍可选入参）。粘性状态只在 offload
+        路径写入、在 local/cloud 决策后清空（`_reset_sticky`），故跨一段本机/上云步骤后
+        不会粘住已冷目标。
         """
         slice_id = self._slicer.assign(context)
 
         # 1. 本机：Wilson 达标 且 难度低 → local
+        #    本地决策意味着旧 offload 目标未处理本步 context（其缓存未必热），清空粘性
+        #    （见 _reset_sticky）：粘性只在「连续 offload 步骤」内有效。
         if self._stats.wilson_lb(self_device.device_id, slice_id) >= self._bar \
                 and difficulty < self._diff_th:
+            self._reset_sticky()
             return RoutingDecision("local", self_device.device_id, "cache", slice_id)
 
         # 2. 端端卸载：群内有达标设备（含决策粘性）
@@ -105,6 +125,9 @@ class Router:
         # 3. 端云：置信度 < θ(slice) → cloud；否则本机兜底
         #    K=候选池大小只用于上一步 pick_device，不参与置信度 max；
         #    故端云层是「单机置信度判断」，decide 不收 K（见 cloud_gate 模块注释）。
+        #    cloud / local 兜底都意味着旧 offload 目标未处理本步 context，清空粘性
+        #    （见 _reset_sticky）：下一 offload 步骤从头重选，而非粘住已冷目标。
+        self._reset_sticky()
         if self._cloud_gate.decide(confidence, slice_id) == "cloud":
             return RoutingDecision("cloud", "cloud", "text_recompute", slice_id)
         return RoutingDecision("local", self_device.device_id, "cache", slice_id)

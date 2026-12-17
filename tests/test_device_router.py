@@ -119,3 +119,21 @@ def test_cache_hit_none_equivalent_to_legacy():
         pick_device(need, cands, _always_ok, slice_id=0, cache_hit=None) == \
         pick_device(need, cands, _always_ok, slice_id=0,
                     cache_hit=None, prefix_hash=0) == "near"
+
+
+# ---- 粘性 vs 前缀命中优先级（显式口径）----
+
+def test_sticky_wins_over_cache_hit_on_conflict():
+    # 粘性目标 far 仍在线达标，另一台 near 命中前缀缓存且更近：两个「省 prefill」信号
+    # 指向不同设备 → 优先级口径为粘性优先（粘性省「共享前缀 + 已累积步骤 token」≥
+    # 命中省「共享前缀」），故保持 far，不切 near。
+    need = [5] * 8
+    cands = [_cand("near", [5] * 8), _cand("far", [8] * 8)]
+    ph = 7
+    hit = lambda did, h: h == ph and did == "near"   # near 命中、far 不命中
+    # 无 last_target：命中者优先 → near
+    assert pick_device(need, cands, _always_ok, slice_id=0,
+                       cache_hit=hit, prefix_hash=ph) == "near"
+    # 有 last_target="far"：粘性优先 → far（即使 near 命中缓存且更近）
+    assert pick_device(need, cands, _always_ok, slice_id=0,
+                       last_target="far", cache_hit=hit, prefix_hash=ph) == "far"
