@@ -10,11 +10,12 @@ fan-out 共识（ABC）由调用方按需触发；本编排只做单步决策。
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List, Protocol
+from typing import List, Optional, Protocol, Tuple
 
 from .device_router import pick_device
 from .handoff import plan_handoff
 from .plane.management import DeviceInfo
+from .virtual_group import diff, membership_key
 
 
 class _Slicer(Protocol):
@@ -45,6 +46,9 @@ class Router:
         self._cloud_gate = cloud_gate
         self._bar = bar
         self._diff_th = difficulty_threshold
+        # 决策粘性状态：上次 offload 目标 + 上次候选成员指纹（供 W1-1 diff 检测上下线）
+        self._last_target: Optional[str] = None
+        self._last_key: Optional[Tuple[str, ...]] = None
 
     def route_step(self, need: List[float], self_device: DeviceInfo, context: str,
                    candidates: List[DeviceInfo], confidence: float,
@@ -56,9 +60,20 @@ class Router:
                 and difficulty < self._diff_th:
             return RoutingDecision("local", self_device.device_id, "cache", slice_id)
 
-        # 2. 端端卸载：群内有达标设备
-        best = pick_device(need, candidates, self._stats.wilson_lb, slice_id, self._bar)
+        # 2. 端端卸载：群内有达标设备（含决策粘性）
+        #    先按 W1-1 diff 检测上次目标是否下线，下线则重置粘性触发重选；
+        #    能力/Wilson 跨阈值由 pick_device 的 last_target 判断，不 flush 全局状态。
+        curr_key = membership_key(candidates)
+        if self._last_target is not None and self._last_key is not None:
+            _, removed = diff(self._last_key, curr_key)
+            if self._last_target in removed:
+                self._last_target = None   # 目标下线 → 零停机重选
+        self._last_key = curr_key
+
+        best = pick_device(need, candidates, self._stats.wilson_lb, slice_id,
+                           self._bar, last_target=self._last_target)
         if best:
+            self._last_target = best
             dst = next(d for d in candidates if d.device_id == best)
             plan = plan_handoff(self_device.model_family, dst.model_family)
             return RoutingDecision("offload", best, plan.mode, slice_id)
