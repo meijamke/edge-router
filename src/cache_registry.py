@@ -27,6 +27,10 @@ class CacheRegistry(Protocol):
 def prefix_hash(text: str, tenant_salt: str = "") -> int:
     """对前缀文本做确定性哈希（复用 slicer.hash_embed 同款 md5 思路），盐参与哈希。
 
+    「text」必须是**共享前缀**（system prompt + few-shot + 稳定会话前缀），而非整段 context：
+    整段 context 每多一步就多一段、key 随之变化，跨请求/跨步的共享前缀永不命中。共享前缀
+    边界由数据面/引擎定义并在此前完成截取，本函数只对传入的前缀文本哈希（路由层不解析结构）。
+
     为什么把盐拼进被哈希的字节：只对结果加盐（如 hash ^ salt）无法保证不同租户同前缀得不同 key，
     且易碰撞；把盐作为输入的一部分，才能让「同一前缀、不同租户」严格得到不同 key。
     空文本不崩：缺省盐时哈希 md5("")，返回确定性整数。
