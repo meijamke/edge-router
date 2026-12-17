@@ -1,4 +1,8 @@
-"""T-09 降本三档的单测。"""
+"""T-09 降本三档的单测。
+
+prefix_in_cache 语义 = 「目标设备本次查得的命中结果」（由调用方 cache_hit(dst, ph) 解析）。
+三档优先级：前缀缓存 > 同家族 KV > 文本重算。
+"""
 from src.handoff import plan_handoff
 
 

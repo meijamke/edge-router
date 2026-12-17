@@ -20,7 +20,12 @@ class HandoffPlan:
 
 def plan_handoff(src_family: str, dst_family: str,
                  prefix_in_cache: bool = False) -> HandoffPlan:
-    """决定 src→dst 的上下文交接方式。优先级：前缀缓存 > 同家族 KV > 文本重算。"""
+    """决定 src→dst 的上下文交接方式。优先级：前缀缓存 > 同家族 KV > 文本重算。
+
+    prefix_in_cache 语义 = 「目标设备本次查得的命中结果」：由调用方用
+    cache_hit(dst_device_id, prefix_hash) 解析后传入（保持纯函数 bool 签名），
+    而非全局「某台设备命中」的布尔。缺省 False（未命中）→ 退到同家族/重算档。
+    """
     if prefix_in_cache:
         return HandoffPlan("cache", "前缀命中缓存，免 prefill")
     if src_family == dst_family:

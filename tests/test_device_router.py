@@ -75,3 +75,47 @@ def test_last_target_none_equivalent_to_legacy():
     cands = [_cand("far", [8] * 8), _cand("near", [5] * 8)]
     assert pick_device(need, cands, _always_ok, slice_id=0) == \
         pick_device(need, cands, _always_ok, slice_id=0, last_target=None) == "near"
+
+
+# ---- 前缀命中优先（cache_hit）----
+
+def test_cache_hit_prioritizes_hit_device():
+    # 一台命中一台不命中 → 命中者优先（即使距离更远）
+    need = [5] * 8
+    cands = [_cand("near", [5] * 8), _cand("far", [8] * 8)]
+    ph = 42
+    hit = lambda did, h: did == "far" and h == ph
+    # 无 cache_hit → 距离排序选更近的 "near"
+    assert pick_device(need, cands, _always_ok, slice_id=0) == "near"
+    # 有 cache_hit，far 命中、near 不命中 → 命中者优先选 "far"
+    assert pick_device(need, cands, _always_ok, slice_id=0,
+                       cache_hit=hit, prefix_hash=ph) == "far"
+
+
+def test_cache_hit_group_sorted_by_distance():
+    # 多台命中 → 命中者内仍按距离排序（近命中者优先）
+    need = [5] * 8
+    cands = [_cand("hit_far", [8] * 8), _cand("hit_near", [5] * 8)]
+    ph = 7
+    hit = lambda did, h: h == ph and did in ("hit_far", "hit_near")
+    assert pick_device(need, cands, _always_ok, slice_id=0,
+                       cache_hit=hit, prefix_hash=ph) == "hit_near"
+
+
+def test_cache_hit_all_miss_falls_back_to_distance():
+    # 全不命中 → 距离排序回退（选更近者）
+    need = [5] * 8
+    cands = [_cand("far", [8] * 8), _cand("near", [5] * 8)]
+    hit = lambda did, h: False
+    assert pick_device(need, cands, _always_ok, slice_id=0,
+                       cache_hit=hit, prefix_hash=1) == "near"
+
+
+def test_cache_hit_none_equivalent_to_legacy():
+    # cache_hit=None 与未传 cache_hit 等价（向后兼容）
+    need = [5] * 8
+    cands = [_cand("far", [8] * 8), _cand("near", [5] * 8)]
+    assert pick_device(need, cands, _always_ok, slice_id=0) == \
+        pick_device(need, cands, _always_ok, slice_id=0, cache_hit=None) == \
+        pick_device(need, cands, _always_ok, slice_id=0,
+                    cache_hit=None, prefix_hash=0) == "near"
