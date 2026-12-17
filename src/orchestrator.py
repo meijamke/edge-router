@@ -10,8 +10,9 @@ fan-out 共识（ABC）由调用方按需触发；本编排只做单步决策。
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List, Optional, Protocol, Tuple
+from typing import Callable, List, Optional, Protocol, Tuple
 
+from .cache_registry import CacheRegistry, prefix_hash
 from .device_router import pick_device
 from .handoff import plan_handoff
 from .plane.management import DeviceInfo
@@ -40,15 +41,22 @@ class RoutingDecision:
 
 class Router:
     def __init__(self, slicer: _Slicer, stats: _Stats, cloud_gate: _CloudGate,
-                 bar: float = 0.5, difficulty_threshold: float = 0.5):
+                 bar: float = 0.5, difficulty_threshold: float = 0.5,
+                 cache_registry: Optional[CacheRegistry] = None):
         self._slicer = slicer
         self._stats = stats
         self._cloud_gate = cloud_gate
         self._bar = bar
         self._diff_th = difficulty_threshold
+        # 请求级前缀缓存注册表（可选）：未注入时 cache_hit=None，整体退化为现状。
+        self._cache_registry = cache_registry
         # 决策粘性状态：上次 offload 目标 + 上次候选成员指纹（供 W1-1 diff 检测上下线）
         self._last_target: Optional[str] = None
         self._last_key: Optional[Tuple[str, ...]] = None
+
+    def _cache_hit(self) -> Optional[Callable[[str, int], bool]]:
+        """未注入 CacheRegistry 时返回 None（cache_hit=None，整体退化为现状）。"""
+        return None if self._cache_registry is None else self._cache_registry.cache_hit
 
     def route_step(self, need: List[float], self_device: DeviceInfo, context: str,
                    candidates: List[DeviceInfo], confidence: float,
@@ -70,12 +78,16 @@ class Router:
                 self._last_target = None   # 目标下线 → 零停机重选
         self._last_key = curr_key
 
+        cache_hit = self._cache_hit()
+        ph = prefix_hash(context)
         best = pick_device(need, candidates, self._stats.wilson_lb, slice_id,
-                           self._bar, last_target=self._last_target)
+                           self._bar, last_target=self._last_target,
+                           cache_hit=cache_hit, prefix_hash=ph)
         if best:
             self._last_target = best
             dst = next(d for d in candidates if d.device_id == best)
-            plan = plan_handoff(self_device.model_family, dst.model_family)
+            hit = cache_hit(best, ph) if cache_hit is not None else False
+            plan = plan_handoff(self_device.model_family, dst.model_family, hit)
             return RoutingDecision("offload", best, plan.mode, slice_id)
 
         # 3. 端云：置信度 < θ(slice) → cloud；否则本机兜底
