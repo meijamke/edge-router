@@ -29,9 +29,11 @@
 ## 运行
 
 ```bash
-python -m pytest -q        # 单测（176 项）
-python -m src.demo         # 端到端合成 demo
+python -m pytest -q        # 单测（176 项，纯逻辑；干净 checkout 无需 nodes.json）
+python -m src.demo         # 端到端合成 demo（合成数据，无需真机）
 ```
+
+真机联调/标定脚本（`scripts/lianlian.py`、`scripts/k_aware.py`、`scripts/eval_canonical.py`）需要本地提供 `src/lianlian/nodes.json`（设备凭据，不入库，见 `.gitignore`）；设备凭据在真正调用设备时才读取（懒加载），纯逻辑测试不依赖它。
 
 ## 文档
 

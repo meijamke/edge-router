@@ -20,6 +20,9 @@ import paramiko
 MODEL = "qwen3.6:35b-a3b-q4_K_M"
 
 
+_NODES_CACHE = None
+
+
 def _load_nodes():
     p = Path(__file__).parent / "nodes.json"
     if not p.exists():
@@ -27,7 +30,16 @@ def _load_nodes():
     return json.loads(p.read_text(encoding="utf-8"))
 
 
-NODES = _load_nodes()
+def get_nodes():
+    """懒加载设备凭据并缓存：首次真正用到设备（send_timed 等）时才读 nodes.json。
+
+    import 本模块不触发读文件，因此无 nodes.json 的干净 checkout 也能正常 import 与跑纯逻辑测试；
+    只有真机数据面调用（send_timed / find_port / send_chat_logprobs）才要求 nodes.json 存在。
+    """
+    global _NODES_CACHE
+    if _NODES_CACHE is None:
+        _NODES_CACHE = _load_nodes()
+    return _NODES_CACHE
 
 
 def send_timed(device_id: str, prompt: str, num_predict: int = 2048,
@@ -37,7 +49,7 @@ def send_timed(device_id: str, prompt: str, num_predict: int = 2048,
     num_predict 默认 2048：qwen3.6 是 thinking 模型，太小会把 token 全耗在思考、content 为空
     （实测 512 仍空、2048 才出 content 且 done_reason=stop）。warn=False 抑制空答案告警（warm 用）。
     """
-    ip, user, pwd = NODES[device_id]
+    ip, user, pwd = get_nodes()[device_id]
     body = json.dumps({
         "model": MODEL,
         "messages": [{"role": "user", "content": prompt}],
