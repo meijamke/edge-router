@@ -106,6 +106,46 @@ def test_offload_reselects_when_last_target_crosses_threshold():
     assert d2.target == "p2"
 
 
+def test_local_resets_sticky_state():
+    # 第 1 步卸载到唯一候选 p2；第 2 步本机 local（难度低）→ 粘性清空；
+    # 第 3 步再卸载时 p0（更近）与 p2 均在线达标 → 不再粘住 p2，重选到 p0。
+    r = _router({"self": 0.9, "p2": 0.9, "p0": 0.9})
+    self_d = DeviceInfo("self", "self", [5] * 8, "qwen")
+    d1 = r.route_step([5] * 8, self_d, "hard",
+                      [DeviceInfo("p2", "p2", [8] * 8, "qwen")],
+                      confidence=0.8, difficulty=0.9)
+    assert d1.action == "offload" and d1.target == "p2"
+    # 中间夹一步 local：本机 Wilson 0.9 达标、难度低 → 本地
+    d2 = r.route_step([5] * 8, self_d, "easy", [], confidence=0.8, difficulty=0.1)
+    assert d2.action == "local"
+    # 再卸载：若粘性被 local 清空则选更近的 p0；若未清空会粘住 p2
+    peers = [DeviceInfo("p2", "p2", [8] * 8, "qwen"),
+             DeviceInfo("p0", "p0", [5] * 8, "qwen")]
+    d3 = r.route_step([5] * 8, self_d, "hard", peers, confidence=0.8, difficulty=0.9)
+    assert d3.action == "offload" and d3.target == "p0"
+
+
+def test_cloud_resets_sticky_state():
+    # 第 1 步卸载到 p2；第 2 步 need 超过本机与候选能力且置信度低 → cloud → 粘性清空；
+    # 第 3 步再卸载时 p0（更近）与 p2 均在线达标 → 不再粘住 p2，重选到 p0。
+    r = _router({"self": 0.9, "p2": 0.9, "p0": 0.9})
+    self_d = DeviceInfo("self", "self", [5] * 8, "qwen")
+    d1 = r.route_step([5] * 8, self_d, "hard",
+                      [DeviceInfo("p2", "p2", [8] * 8, "qwen")],
+                      confidence=0.8, difficulty=0.9)
+    assert d1.action == "offload" and d1.target == "p2"
+    # 第 2 步：本机能力不足（self 为 [5]）→ offload 无存活候选 → 置信度低 → cloud
+    d2 = r.route_step([9] * 8, self_d, "oversized",
+                      [DeviceInfo("p2", "p2", [8] * 8, "qwen")],
+                      confidence=0.2, difficulty=0.9)
+    assert d2.action == "cloud"
+    # 第 3 步：p0（更近）上线 → 粘性若被 cloud 清空则选 p0，否则粘住 p2
+    peers = [DeviceInfo("p2", "p2", [8] * 8, "qwen"),
+             DeviceInfo("p0", "p0", [5] * 8, "qwen")]
+    d3 = r.route_step([5] * 8, self_d, "hard", peers, confidence=0.8, difficulty=0.9)
+    assert d3.action == "offload" and d3.target == "p0"
+
+
 # ---- 前缀命中接线（cache_registry）----
 
 def test_offload_prefers_cache_hit_device():
