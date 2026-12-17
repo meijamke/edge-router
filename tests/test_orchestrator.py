@@ -158,3 +158,37 @@ def test_no_cache_registry_degenerates_to_legacy():
     d = r.route_step([5] * 8, self_d, "hard", peers, confidence=0.8, difficulty=0.9)
     assert d.action == "offload" and d.target == "peer"
     assert d.handoff == "kv_transfer"
+
+
+# ---- 共享前缀规范化/命中（W2-2 口径修正）----
+
+def test_offload_shared_prefix_hits_across_growing_context():
+    # 共享前缀稳定 → 跨步/跨请求命中：数据面按「前缀截取口径」截出 prefix 显式传入，
+    # 路由层只对 prefix 求 key；整段 context 增长不影响 key，命中率不再恒为 0。
+    shared = "system prompt + few-shot"
+    cache = _Cache({("peer", prefix_hash(shared)): True})
+    r = Router(TaskSlicer(n_clusters=4), _Stats({"self": 0.1, "peer": 0.9}),
+               CloudGate(), bar=0.5, difficulty_threshold=0.5, cache_registry=cache)
+    self_d = DeviceInfo("self", "self", [5] * 8, "qwen")
+    peers = [DeviceInfo("peer", "peer", [5] * 8, "llama")]
+    d1 = r.route_step([5] * 8, self_d, shared + " step 1", peers,
+                      confidence=0.8, difficulty=0.9, prefix=shared)
+    d2 = r.route_step([5] * 8, self_d, shared + " step 1 step 2", peers,
+                      confidence=0.8, difficulty=0.9, prefix=shared)
+    assert d1.action == "offload" and d1.target == "peer" and d1.handoff == "cache"
+    assert d2.action == "offload" and d2.target == "peer" and d2.handoff == "cache"
+
+
+def test_offload_full_context_key_changes_without_prefix():
+    # 未传 prefix（口径未落地）→ 退化为整段 context 哈希：context 增长 → key 不同 → 未命中，
+    # 跨家族目标退到 text_recompute。这正是被修的「命中率恒为 0」占位接线行为。
+    ctx1 = "question"
+    cache = _Cache({("peer", prefix_hash(ctx1)): True})
+    r = Router(TaskSlicer(n_clusters=4), _Stats({"self": 0.1, "peer": 0.9}),
+               CloudGate(), bar=0.5, difficulty_threshold=0.5, cache_registry=cache)
+    self_d = DeviceInfo("self", "self", [5] * 8, "qwen")
+    peers = [DeviceInfo("peer", "peer", [5] * 8, "llama")]
+    d1 = r.route_step([5] * 8, self_d, ctx1, peers, confidence=0.8, difficulty=0.9)
+    d2 = r.route_step([5] * 8, self_d, ctx1 + " more", peers, confidence=0.8, difficulty=0.9)
+    assert d1.handoff == "cache"
+    assert d2.action == "offload" and d2.handoff == "text_recompute"

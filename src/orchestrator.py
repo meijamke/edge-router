@@ -60,7 +60,14 @@ class Router:
 
     def route_step(self, need: List[float], self_device: DeviceInfo, context: str,
                    candidates: List[DeviceInfo], confidence: float,
-                   difficulty: float) -> RoutingDecision:
+                   difficulty: float, prefix: Optional[str] = None) -> RoutingDecision:
+        """单步决策。
+
+        prefix（可选）＝共享前缀（system prompt + few-shot + 稳定会话前缀），由数据面/引擎
+        按「前缀截取口径」显式截取后传入；路由层只对 prefix 求缓存 key，不解析 context
+        结构（守住「只决策」边界）。prefix=None（口径未落地）时退化为对整段 context 哈希，
+        属占位接线：真机验证「前缀缓存省 prefill」收益前必须先由数据面传入 prefix。
+        """
         slice_id = self._slicer.assign(context)
 
         # 1. 本机：Wilson 达标 且 难度低 → local
@@ -79,7 +86,12 @@ class Router:
         self._last_key = curr_key
 
         cache_hit = self._cache_hit()
-        ph = prefix_hash(context)
+        # 前缀缓存哈希口径（修 W2-2 真缺陷）：只对「共享前缀」求哈希，而非整段 context。
+        #   整段 context 每多一步就多一段、key 随之变化 → 跨请求/跨步共享前缀永不命中
+        #  （真机命中率恒为 0）。共享前缀边界（system prompt + few-shot + 稳定会话前缀）
+        #   由数据面/引擎定义，经 prefix 参数显式传入；路由层不解析 context 结构。
+        #   prefix=None 时退化为整段 context 哈希 —— 仅占位接线，需数据面传入真前缀。
+        ph = prefix_hash(prefix if prefix is not None else context)
         best = pick_device(need, candidates, self._stats.wilson_lb, slice_id,
                            self._bar, last_target=self._last_target,
                            cache_hit=cache_hit, prefix_hash=ph)
