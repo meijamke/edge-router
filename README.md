@@ -5,7 +5,7 @@
 多设备：优先在个人设备小集群内就近算（端端层），搞不定再上云（端云层兜底）；单设备：直接端云。
 设备发现/连接 = 设备管理面（接口）；设备协商/交互 = 设备数据面（接口）；路由层只查询、只决策，不实现协议。
 
-## 已实现（15 张工单 + 端到端 demo，181 测试）
+## 已实现（15 张工单 + 端到端 demo，191 测试）
 
 | 模块 | 作用 |
 |---|---|
@@ -24,12 +24,13 @@
 | `src/metrics.py` | 评估指标（正确率 / wall / 设备占比） |
 | `src/async_adapter.py` | 路由器作为 PAIR drop-in 替换接入 |
 | `src/compare.py` | 对比表 + 显著性（配对 McNemar） |
+| `src/gain_offset.py` | 协作增益 offset（评估指标：相对基线归一化时延/准确率净收益） |
 | `src/demo.py` | 端到端合成 demo（无真机验证全链） |
 
 ## 运行
 
 ```bash
-python -m pytest -q        # 单测（181 项，纯逻辑；干净 checkout 无需 nodes.json）
+python -m pytest -q        # 单测（191 项，纯逻辑；干净 checkout 无需 nodes.json）
 python -m src.demo         # 端到端合成 demo（合成数据，无需真机）
 ```
 
