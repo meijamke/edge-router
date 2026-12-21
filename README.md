@@ -34,7 +34,7 @@ python -m pytest -q        # 单测（191 项，纯逻辑；干净 checkout 无�
 python -m src.demo         # 端到端合成 demo（合成数据，无需真机）
 ```
 
-真机联调/标定脚本（`scripts/lianlian.py`、`scripts/k_aware.py`、`scripts/eval_canonical.py`）需要本地提供 `src/lianlian/nodes.json`（设备凭据，不入库，见 `.gitignore`）；设备凭据在真正调用设备时才读取（懒加载），纯逻辑测试不依赖它。
+真机联调/标定脚本（`scripts/lianlian.py`、`scripts/k_aware.py`、`scripts/eval_canonical.py`、`scripts/w_verify.py`）需要本地提供 `src/lianlian/nodes.json`（设备凭据，不入库，见 `.gitignore`）；设备凭据在真正调用设备时才读取（懒加载），纯逻辑测试不依赖它。`scripts/w_verify.py` 另支持 `--mock` 假设备模式（无需凭据、可重跑），只跑 W1 粘性反事实 + W2 前缀命中决策接线，真机模式才测 wall 时延差（机制接线 PASS ≠ 端到端收益 PASS）。
 
 ## 文档
 
