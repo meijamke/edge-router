@@ -1,0 +1,72 @@
+{
+  "date": "2026-12-19",
+  "seed_questions": "canonical_questions_seed.json",
+  "non_benchmark": true,
+  "mean_margin": {
+    "jiuwen": 0.8842,
+    "synco": 0.8496
+  },
+  "w1_stickiness": {
+    "targets": [
+      "synco",
+      "synco",
+      "jiuwen",
+      "jiuwen"
+    ],
+    "pass": true
+  },
+  "w2_cache_hit": {
+    "no_cache_target": "jiuwen",
+    "cache_target": "synco",
+    "cache_handoff": "cache",
+    "pass": true
+  },
+  "t13_k_aware_c": {
+    "jiuwen": {
+      "n": 28,
+      "c": 0.008498,
+      "ci": [
+        0.0,
+        0.027481
+      ]
+    },
+    "synco": {
+      "n": 28,
+      "c": 0.030498,
+      "ci": [
+        0.0,
+        0.05051
+      ]
+    }
+  },
+  "t14_domain_drift": {
+    "jiuwen": {
+      "per_domain": {
+        "seed-math": 0.9351,
+        "seed-fact": 0.906,
+        "seed-translate": 0.7266,
+        "seed-code": 0.8969,
+        "seed-reason": 0.8113,
+        "zh-math": 0.9605,
+        "en-math": 0.9365,
+        "zh-reason": 0.7363,
+        "en-reason": 0.9178
+      },
+      "range": 0.2339
+    },
+    "synco": {
+      "per_domain": {
+        "seed-math": 0.9,
+        "seed-fact": 0.8494,
+        "seed-translate": 0.68,
+        "seed-code": 0.8551,
+        "seed-reason": 0.7292,
+        "zh-math": 0.9333,
+        "en-math": 0.9167,
+        "zh-reason": 0.7368,
+        "en-reason": 0.9002
+      },
+      "range": 0.2533
+    }
+  }
+}
