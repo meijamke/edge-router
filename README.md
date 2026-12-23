@@ -41,6 +41,7 @@ python -m src.demo         # 端到端合成 demo（合成数据，无需真机�
 - [方案设计文档.md](方案设计文档.md)
 - [开发工单.md](开发工单.md)
 - [docs/views/README.md](docs/views/README.md) —— 视图文档索引：架构视图 + 设计视图（基于方案）+ 4+1 视图（基于代码，Mermaid 图）
+- [docs/audits/README.md](docs/audits/README.md) —— 架构一致性审计：4 份报告（§1~§12 逐条对照代码）+ 缺口清单
 
 ## 状态
 
