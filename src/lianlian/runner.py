@@ -10,12 +10,17 @@ send_fn 两种契约（向后兼容）：
     运行器先在本机（self_device）采样一次，用 route_signals(logprobs, prompt, vocab_size)
     算出本机真实 (confidence, difficulty) 再 route_step —— 信号真正驱动决策；
     decision=local 时复用本机采样答案，否则把本步发送到目标机。
+
+latency_ema（可选，FO-2）：注入 :class:`LatencyEMA` 后，每步**真实 wall 秒数**按
+（目标设备, ``RoutingDecision.slice_id``）记入 EMA；cloud 目标无真实测量（占位 0）不记。
+不注入（None，缺省）时行为与现状逐字等价（向后兼容）。
 """
 from __future__ import annotations
 
-from typing import Callable, List, Tuple
+from typing import Callable, List, Optional, Tuple
 
 from ..bench_loader import DeviceLogRow
+from ..latency import LatencyEMA
 from ..orchestrator import Router
 from ..plane.management import DeviceInfo
 from ..signals import route_signals
@@ -28,7 +33,8 @@ def run_lianlian(router: Router, self_device: DeviceInfo, candidates: List[Devic
                  steps: List[Step],
                  send_fn: Callable[[str, str], Tuple],
                  vocab_size: int = 32000,
-                 use_logprobs: bool = False) -> List[DeviceLogRow]:
+                 use_logprobs: bool = False,
+                 latency_ema: Optional[LatencyEMA] = None) -> List[DeviceLogRow]:
     rows: List[DeviceLogRow] = []
     for role, turn, prompt, need, confidence, difficulty in steps:
         local_answer = None
@@ -40,14 +46,21 @@ def run_lianlian(router: Router, self_device: DeviceInfo, candidates: List[Devic
             local_answer, local_seconds = answer, seconds
         d = router.route_step(need, self_device, prompt, candidates, confidence, difficulty)
         node = d.target
+        slice_id = d.slice_id
         if node == "cloud":
+            # cloud 无真实 wall（占位 seconds=0），不记 EMA（避免 0 污染自校准观测）。
             rows.append(DeviceLogRow(role, turn, node, 0.0))
         elif use_logprobs and node == self_device.device_id:
+            # 复用本机采样答案；本机 wall 已在采样时实测，记入（self_device, slice_id）。
             rows.append(DeviceLogRow(role, turn, node, local_seconds))
+            if latency_ema is not None:
+                latency_ema.record(node, slice_id, local_seconds)
         else:
             if use_logprobs:
                 _, _, seconds = send_fn(node, prompt)
             else:
                 _, seconds = send_fn(node, prompt)
             rows.append(DeviceLogRow(role, turn, node, seconds))
+            if latency_ema is not None:
+                latency_ema.record(node, slice_id, seconds)
     return rows
