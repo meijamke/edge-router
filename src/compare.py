@@ -31,7 +31,7 @@ def mcnemar_significant(new: List[bool], baseline: List[bool],
     return b > c and chi2 > crit
 
 
-def build_scorecard(new_acc: float, oracle_acc: float, paire_acc: float,
+def build_scorecard(new_acc: float, oracle_acc: float, pair_acc: float,
                     baselines: Dict[str, float]) -> Dict[str, float]:
     """汇总成对比表（键=路由器名，值=正确率）。"""
-    return {"新算法": new_acc, "oracle": oracle_acc, "PAIR": paire_acc, **baselines}
+    return {"新算法": new_acc, "oracle": oracle_acc, "PAIR": pair_acc, **baselines}
