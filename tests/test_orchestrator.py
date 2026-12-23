@@ -4,6 +4,7 @@ from src.cloud_gate import CloudGate
 from src.orchestrator import Router
 from src.plane.management import DeviceInfo
 from src.slicer import TaskSlicer
+from src.wilson import DeviceSliceStats
 
 
 class _Stats:
@@ -59,6 +60,49 @@ def test_local_fallback_when_confident():
     self_d = DeviceInfo("self", "self", [5] * 8, "qwen")
     d = r.route_step([9] * 8, self_d, "hard", [], confidence=0.8, difficulty=0.9)
     assert d.action == "local"
+
+
+# ---- 真实 DeviceSliceStats 注入（替换 _Stats mock 验证本机闸 / 精判）----
+
+def _real_stats_good_on(slicer, device, prompts, ok=5):
+    """在 prompts 对应切片上给 device 预录 ok 次成功 → Wilson 下界达标（≈0.57 for 5/5）。"""
+    stats = DeviceSliceStats()
+    for p in prompts:
+        sid = slicer.assign(p)
+        for _ in range(ok):
+            stats.record(device, sid, True)
+    return stats
+
+
+def test_local_gate_with_real_device_slice_stats():
+    # 本机闸：本机切片 Wilson 达标 + 难度低 → local（用真实容器，非 _Stats mock）
+    slicer = TaskSlicer(n_clusters=4)
+    stats = _real_stats_good_on(slicer, "self", ["easy question"])
+    r = Router(slicer, stats, CloudGate(), bar=0.5, difficulty_threshold=0.5)
+    self_d = DeviceInfo("self", "self", [5] * 8, "qwen")
+    d = r.route_step([5] * 8, self_d, "easy question", [], confidence=0.8, difficulty=0.1)
+    assert d.action == "local" and d.target == "self"
+
+
+def test_offload_precision_with_real_device_slice_stats():
+    # 精判：本机冷启动（0）、peer 切片达标 → offload peer（用真实容器，非 _Stats mock）
+    slicer = TaskSlicer(n_clusters=4)
+    stats = _real_stats_good_on(slicer, "peer", ["hard"])
+    r = Router(slicer, stats, CloudGate(), bar=0.5, difficulty_threshold=0.5)
+    self_d = DeviceInfo("self", "self", [5] * 8, "qwen")
+    peers = [DeviceInfo("peer", "peer", [5] * 8, "qwen")]
+    d = r.route_step([5] * 8, self_d, "hard", peers, confidence=0.8, difficulty=0.9)
+    assert d.action == "offload" and d.target == "peer"
+
+
+def test_real_device_slice_stats_cold_start_not_local():
+    # 二维隔离：本机在别的切片达标，不影响本步切片冷启动（→ 走 offload/cloud）
+    slicer = TaskSlicer(n_clusters=4)
+    stats = _real_stats_good_on(slicer, "self", ["other slice"])
+    r = Router(slicer, stats, CloudGate(), bar=0.5, difficulty_threshold=0.5)
+    self_d = DeviceInfo("self", "self", [5] * 8, "qwen")
+    d = r.route_step([5] * 8, self_d, "this slice", [], confidence=0.2, difficulty=0.9)
+    assert d.action != "local"
 
 
 # ---- 决策粘性（route_step 维护上次目标）----
