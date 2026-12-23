@@ -8,6 +8,11 @@ def test_demo_runs_end_to_end():
     assert "jiuwen" in r["device_ratio"]
     assert "synco" in r["device_ratio"]
     assert "cloud" in r["device_ratio"]
-    # scorecard 含三方 + 基线
-    assert r["scorecard"]["新算法"] == 0.75 and r["scorecard"]["oracle"] == 0.92
-    assert r["gap_to_oracle"] > 0
+    # scorecard 含三方 + 5 基线（8 键），不再有手写占位数字
+    assert set(r["scorecard"]) == {"新算法", "oracle", "PAIR",
+                                   "本地全量", "全升级", "全最强设备",
+                                   "Random", "固定阈值"}
+    assert all(0.0 <= v <= 1.0 for v in r["scorecard"].values())
+    # oracle 是每步任一候选可答对的上界：demo 三步里 step0/step1 各有一台答对 → 2/3
+    assert abs(r["scorecard"]["oracle"] - 2 / 3) < 1e-9
+    assert r["gap_to_oracle"] == r["scorecard"]["oracle"] - r["scorecard"]["新算法"]

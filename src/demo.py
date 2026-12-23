@@ -2,17 +2,22 @@
 
 用途：无真机时验证「切片→Wilson→端端/端云→降本→评估」全链可跑通；
 产出合成数据的样例 device_ratio + scorecard。真机时把合成输入替换为真实数据。
-正确率数字（0.75/0.92/0.70）为占位，真机实测替换。
+scorecard 的「新算法/oracle/PAIR/5 基线」正确率全部由 FO-3 评估策略（``src/eval/strategies.py``）
+在合成真值上现算，不再手写占位数字；PAIR 在本 demo 里用「恒 admin」合成策略站替（真机替换为
+外部 Async-RBench 的 PAIR device_log，见 FO-B2）。
 """
 from __future__ import annotations
 
 import math
 from typing import Dict, List
 
-from .async_adapter import Step, run_bench
+from .async_adapter import Step
 from .bench_loader import HCase
 from .cloud_gate import CloudGate
-from .compare import build_scorecard, gap_to_oracle
+from .compare import build_scorecard, gap_to_oracle, mcnemar_significant
+from .eval.strategies import (EvalStep, baseline_accuracies, escalate_all,
+                              fixed_confidence_theta, locals_all,
+                              new_algorithm, oracle_policy, strongest_device)
 from .metrics import device_ratio
 from .orchestrator import Router
 from .plane.management import DeviceInfo
@@ -68,11 +73,42 @@ def run_demo() -> Dict:
         Step("coder", 2, [8] * 8, "证明一道难题",
              *route_signals(hard, "证明一道难题", _VOCAB)),      # → cloud
     ]
-    rows = run_bench(router, self_d, candidates, steps)
-    ratio = device_ratio([HCase("demo", 0, rows)])
-    scorecard = build_scorecard(0.75, 0.92, 0.70, {"本地全量": 0.5, "全升级": 0.9})
+    #   合成真值（每步各目标 device/cloud 是否答对）——只服务 demo，把 oracle/基线正确率跑出来。
+    #   step0: 本机 jiuwen 对（新算法/本地全量/最强设备 都命中）
+    #   step1: admin 对（新算法按拟合卸载到 synco → 这一步判错）
+    #   step2: 只有 cloud 对（池内谁都答不对）
+    correct_by_device = [
+        {"jiuwen": True, "synco": False, "admin": False, "cloud": True},
+        {"jiuwen": False, "synco": False, "admin": True, "cloud": True},
+        {"jiuwen": False, "synco": False, "admin": False, "cloud": True},
+    ]
+    eval_steps = [EvalStep(step=s, correct=correct_by_device[i])
+                  for i, s in enumerate(steps)]
+
+    # 新算法正确率：复用 run_bench 的 device_log，配同一份真值经 FO-3 装配函数现算。
+    new_res = new_algorithm(router, self_d, candidates, eval_steps)
+    new_acc = new_res.accuracy()
+    new_correct = new_res.correct
+    ratio = device_ratio([HCase("demo", 0, new_res.log)])
+    oracle_acc = oracle_policy(self_d, candidates, eval_steps).accuracy()
+    baselines = baseline_accuracies(self_d, candidates, eval_steps, theta=0.5)
+    # PAIR 真机来自外部 Async-RBench device_log；合成 demo 用「恒 admin」站替其 device_log，
+    # 真值查表仍走同一份 correct_by_device（不手写正确率数字）。
+    pair_correct = [es["admin"] for es in correct_by_device]
+    pair_acc = sum(pair_correct) / len(pair_correct)
+    scorecard = build_scorecard(new_acc, oracle_acc, pair_acc, baselines)
+    # 配对 McNemar：新算法 vs 每基线 + PAIR（合成数据上跑通显著性口径）。
+    significant = {
+        name: mcnemar_significant(new_correct, policy(self_d, candidates, eval_steps).correct)
+        for name, policy in [("本地全量", locals_all), ("全升级", escalate_all),
+                             ("全最强设备", strongest_device),
+                             ("固定阈值", fixed_confidence_theta)]
+    }
+    significant["PAIR"] = mcnemar_significant(new_correct, pair_correct)
+
     return {"device_ratio": ratio, "scorecard": scorecard,
-            "gap_to_oracle": gap_to_oracle(0.75, 0.92)}
+            "gap_to_oracle": gap_to_oracle(new_acc, oracle_acc),
+            "significant": significant}
 
 
 if __name__ == "__main__":

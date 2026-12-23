@@ -26,3 +26,9 @@ def test_mcnemar_no_discordant_is_false():
 def test_scorecard_includes_all():
     s = build_scorecard(0.75, 0.95, 0.70, {"本地全量": 0.5, "全升级": 0.9})
     assert (s["新算法"], s["oracle"], s["PAIR"], s["本地全量"]) == (0.75, 0.95, 0.70, 0.5)
+
+
+def test_scorecard_pair_acc_keyword():
+    # FO-3 拼写修正：参数名 paire_acc → pair_acc（关键词调用不改变语义接口）。
+    s = build_scorecard(new_acc=0.8, oracle_acc=0.95, pair_acc=0.7, baselines={})
+    assert s["PAIR"] == 0.7
