@@ -33,3 +33,24 @@ class SliceStats:
     def wilson_lb(self, slice_id: int, z: float = 1.96) -> float:
         return wilson_lb(self._success.get(slice_id, 0),
                          self._trials.get(slice_id, 0), z)
+
+
+class DeviceSliceStats:
+    """「设备 × 切片」二维 Wilson 统计容器。
+
+    内部按 device 嵌套 :class:`SliceStats`；签名对齐 ``orchestrator._Stats`` 协议
+    （``wilson_lb(device_id, slice_id) -> float``），可直接注入 ``Router``/``pick_device``。
+    冷启动（未记录的设备/切片）返回 0.0（样本少自动保守，退化安全）。
+    """
+
+    def __init__(self):
+        self._by_device = {}
+
+    def _slice(self, device_id: str) -> SliceStats:
+        return self._by_device.setdefault(device_id, SliceStats())
+
+    def record(self, device_id: str, slice_id: int, correct: bool) -> None:
+        self._slice(device_id).record(slice_id, correct)
+
+    def wilson_lb(self, device_id: str, slice_id: int, z: float = 1.96) -> float:
+        return self._slice(device_id).wilson_lb(slice_id, z)

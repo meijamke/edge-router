@@ -1,5 +1,5 @@
 """T-04 Wilson 下界自校准模块的单测。"""
-from src.wilson import SliceStats, wilson_lb
+from src.wilson import DeviceSliceStats, SliceStats, wilson_lb
 
 
 def test_wilson_lb_zero_trials_conservative():
@@ -27,3 +27,26 @@ def test_slice_stats_record_and_query():
     s.record(3, False)
     assert s.wilson_lb(3) == wilson_lb(1, 2)
     assert s.wilson_lb(999) == 0.0   # 未记录切片 = 0 trials → 0
+
+
+def test_device_slice_stats_record_and_query():
+    # 验收：record("d1",0,True)×3、record("d1",0,False)×1 → wilson_lb("d1",0) == wilson_lb(3,4)
+    s = DeviceSliceStats()
+    for _ in range(3):
+        s.record("d1", 0, True)
+    s.record("d1", 0, False)
+    assert s.wilson_lb("d1", 0) == wilson_lb(3, 4)
+    assert s.wilson_lb("d2", 0) == 0.0   # 冷启动（未记录设备）
+    assert s.wilson_lb("d1", 1) == 0.0   # 未记录切片
+
+
+def test_device_slice_stats_two_dimensional_isolation():
+    # d1/s0 记录不影响 d2/s0、d1/s1
+    s = DeviceSliceStats()
+    for _ in range(5):
+        s.record("d1", 0, True)
+    s.record("d2", 0, False)
+    assert s.wilson_lb("d1", 0) == wilson_lb(5, 5)
+    assert s.wilson_lb("d2", 0) == wilson_lb(0, 1)
+    assert s.wilson_lb("d1", 1) == 0.0
+    assert s.wilson_lb("d3", 0) == 0.0

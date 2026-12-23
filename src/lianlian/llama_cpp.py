@@ -45,6 +45,9 @@ def margin_mean(pairs: List[Pair]) -> float:
 
     与 src/signals.py 的 confidence_margin 关系：signals 是「单个分布」的 margin，
     这里是「逐 token 分布」的 margin 再按 token 平均——真机多 token 生成时的聚合口径。
+    路由决策统一入口是 ``signals.route_signals(logprobs, prompt, vocab_size)``（内部调
+    ``confidence_margin`` + ``difficulty``）；本函数保留给「单独采 margin 定 K/c、漂移
+    量化」等脚本路径（`scripts/*`），不参与 route_step 决策。
     """
     if not pairs:
         return 0.0
